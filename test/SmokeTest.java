@@ -275,19 +275,19 @@ public class SmokeTest {
         {
             java.util.function.Function<String, meowtu.nl.NlParse.ParseResult> P = meowtu.nl.NlParse::parse;
             meowtu.nl.NlParse.ParseResult r1 = P.apply("让天空更蓝");
-            check(r1.ops.size() == 1 && "sky".equals(r1.ops.get(0).region) && "skyBlue".equals(r1.ops.get(0).op) && r1.ops.get(0).delta == 18, "NL：让天空更蓝 -> sky/skyBlue/+18");
+            check(r1.ops.size() == 1 && "sky".equals(r1.ops.get(0).region) && "skyBlue".equals(r1.ops.get(0).op) && r1.ops.get(0).delta == 38, "NL：让天空更蓝 -> sky/skyBlue/+38");
             meowtu.nl.NlParse.ParseResult r2 = P.apply("照片太暗了");
-            check(r2.ops.stream().anyMatch(o -> "brightness".equals(o.op) && o.delta == 16), "NL：照片太暗了 -> brightness+16（抱怨句式）");
+            check(r2.ops.stream().anyMatch(o -> "brightness".equals(o.op) && o.delta == 30), "NL：照片太暗了 -> brightness+30（抱怨句式）");
             check(P.apply("亮度加20").ops.stream().anyMatch(o -> "brightness".equals(o.op) && o.delta == 20), "NL：亮度加20 数值直达");
             check(P.apply("饱和度减十").ops.stream().anyMatch(o -> "saturation".equals(o.op) && o.delta == -10), "NL：饱和度减十 中文数字");
-            check(P.apply("给照片加个青橙风格").ops.stream().anyMatch(o -> "temperature".equals(o.op) && o.delta == -6), "NL：青橙风格预设");
+            check(P.apply("给照片加个青橙风格").ops.stream().anyMatch(o -> "temperature".equals(o.op) && o.delta == -11), "NL：青橙风格预设");
             meowtu.nl.NlParse.ParseResult r6 = P.apply("帮我瘦脸");
             check(r6.ops.isEmpty() && r6.unsupported.contains("瘦脸"), "NL：瘦脸 -> unsupported 如实报告");
             meowtu.nl.NlParse.ParseResult r7 = P.apply("对比度调到30");
             check(r7.ops.stream().anyMatch(o -> "contrast".equals(o.op) && o.absolute && o.delta == 30), "NL：对比度调到30 绝对值");
             check(P.apply("海水更蓝").ops.stream().anyMatch(o -> "skyBlue".equals(o.op)), "NL：海水更蓝 -> skyBlue（与 JS 同口径）");
             check(P.apply("让天空更蓝，人像亮一点，背景虚化").ops.size() == 3, "NL：三句分句解析");
-            check(P.apply("月亮很亮").ops.stream().anyMatch(o -> "brightness".equals(o.op) && o.delta == 26), "NL：月亮很亮 -> brightness+26（JS 原版实际行为，忠实复刻）");
+            check(P.apply("月亮很亮").ops.stream().anyMatch(o -> "brightness".equals(o.op) && o.delta == 51), "NL：月亮很亮 -> brightness+51（JS 原版实际行为，忠实复刻）");
         }
 
         // ---- 工程文件：网页版样例导入对拍 + Java 往返 ----

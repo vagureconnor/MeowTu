@@ -144,7 +144,7 @@ function parseInstruction(text) {
     if (merged.has(k)) merged.get(k).delta += o.delta;
     else { const c = { ...o }; merged.set(k, c); out.push(c); }
   }
-  for (const o of out) if (o.delta != null && o.op !== 'bw') o.delta = Math.max(-60, Math.min(60, o.delta));
+  for (const o of out) if (o.delta != null && o.op !== 'bw') o.delta = Math.max(-85, Math.min(85, o.delta));
   result.ops = out;
   return result;
 }

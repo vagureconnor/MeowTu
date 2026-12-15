@@ -121,9 +121,9 @@ public final class NlEdit {
             case "grain":
                 p.put("amount", clamp(Math.round(d * 1.2), 4, 120)); p.put("monochrome", 1.0);
                 return new FilterSpec("addNoise", p);
-            case "blur": p.put("radius", clamp(1 + d * .12, 1, 12)); return new FilterSpec("gaussianBlur", p);
+            case "blur": p.put("radius", clamp(2 + d * .25, 2, 20)); return new FilterSpec("gaussianBlur", p);
             case "skinSmooth":
-                p.put("radius", clamp(Math.round(2 + d * .1), 2, 12)); p.put("threshold", 18.0);
+                p.put("radius", clamp(Math.round(4 + d * .2), 4, 20)); p.put("threshold", 28.0);
                 return new FilterSpec("surfaceBlur", p);
             default: return null;
         }
@@ -207,10 +207,10 @@ public final class NlEdit {
     private static void customSkyBlue(int[] px, double d) {
         for (int i = 0; i < px.length; i++) {
             int r = (px[i] >> 16) & 0xFF, g = (px[i] >> 8) & 0xFF, b = px[i] & 0xFF;
-            double w = clamp01((b - (r + g) / 2.0 + 40) / 80);
+            double w = clamp01((b - (r + g) / 2.0 + 70) / 90);
             if (w == 0) continue;
-            px[i] = (px[i] & 0xFF000000) | (clamp255(r - d * .18 * w) << 16)
-                    | (clamp255(g - d * .06 * w) << 8) | clamp255(b + d * 1.4 * w);
+            px[i] = (px[i] & 0xFF000000) | (clamp255(r - d * .35 * w) << 16)
+                    | (clamp255(g - d * .06 * w) << 8) | clamp255(b + d * 1.9 * w);
         }
     }
 
@@ -225,7 +225,7 @@ public final class NlEdit {
     }
 
     private static void customSkinWhiten(int[] px, double d) {
-        double f = 1 + d / 100 * .45, s = 1 - d / 100 * .2;
+        double f = 1 + d / 100 * .3, s = 1 - d / 100 * .15;
         for (int i = 0; i < px.length; i++) {
             int r = (px[i] >> 16) & 0xFF, g = (px[i] >> 8) & 0xFF, b = px[i] & 0xFF;
             double y = .299 * r + .587 * g + .114 * b;

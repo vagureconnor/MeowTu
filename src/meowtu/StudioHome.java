@@ -33,7 +33,7 @@ final class StudioHome extends JPanel {
         card.add(Box.createVerticalStrut(10));
         card.add(action("继续编辑工程", project, false));
         card.add(Box.createVerticalStrut(10));
-        card.add(action("体验示例  ·  山湖日落", sample, false));
+        card.add(action("体验示例  ·  橘猫", sample, false));
         JPanel art = new JPanel(new BorderLayout(0, 14));
         art.setOpaque(false);
         art.setBorder(BorderFactory.createEmptyBorder(30, 48, 30, 24));
@@ -46,14 +46,14 @@ final class StudioHome extends JPanel {
                 p.dispose();
             }
         });
-        art.add(label("山湖日落     /     " + scene.getWidth() + " × " + scene.getHeight() + "     ·     " + SamplePhoto.CREDIT, 13, FlatTheme.TEXT_DIM), BorderLayout.SOUTH);
+        art.add(label("橘猫     /     " + scene.getWidth() + " × " + scene.getHeight() + "     ·     " + SamplePhoto.CREDIT, 13, FlatTheme.TEXT_DIM), BorderLayout.SOUTH);
         add(card);
         add(art);
         addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent e) {
-                int w = Math.min(690, Math.min(getWidth() - 400, (getHeight() - 140) * 3 / 2));
+                int w = Math.min(460, Math.min(getWidth() - 400, (getHeight() - 140) * 2 / 3));
                 art.setVisible(w >= 320);
-                art.setPreferredSize(new Dimension(w + 72, w * 2 / 3 + 92));
+                art.setPreferredSize(new Dimension(w + 72, w * 3 / 2 + 92));
                 revalidate();
             }
         });

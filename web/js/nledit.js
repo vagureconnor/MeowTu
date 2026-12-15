@@ -21,15 +21,15 @@ bw: () => ({ id: 'bw', params: null}),
 denoise: d => ({ id: 'medianDenoise', params: { radius: d >= 25? 2: 1}}),
 grain: d => ({ id: 'addNoise', params: { amount: clamp(Math.round(d * 1.2), 4, 120), monochrome: 1}}),
 blur: d => ({ id: 'gaussianBlur', params: { radius: clamp(3 + d *.5, 3, 30)}}),
-skinSmooth: d => ({ id: 'surfaceBlur', params: { radius: clamp(Math.round(2 + d *.1), 2, 12), threshold: 18}}),
+skinSmooth: d => ({ id: 'surfaceBlur', params: { radius: clamp(Math.round(4 + d *.2), 4, 20), threshold: 28}}),
 };
 // 自定义像素 op（引擎参数表达不了的：按颜色亲和加权，权重 0 时不动，避免整片染色）
 const CUSTOM = {
 skyBlue(data, d) {
 for (let i = 0; i < data.length; i += 4) {
-const w = clamp01((data[i + 2] - (data[i] + data[i + 1]) / 2 + 40) / 80); if (!w) continue;
-data[i + 2] = clamp255(data[i + 2] + d * 1.4 * w);
-data[i] = clamp255(data[i] - d *.18 * w);
+const w = clamp01((data[i + 2] - (data[i] + data[i + 1]) / 2 + 70) / 90); if (!w) continue;
+data[i + 2] = clamp255(data[i + 2] + d * 1.9 * w);
+data[i] = clamp255(data[i] - d *.35 * w);
 data[i + 1] = clamp255(data[i + 1] - d *.06 * w);
 }
 },
@@ -42,7 +42,7 @@ data[i + 2] = clamp255(data[i + 2] - d *.1 * w);
 }
 },
 skinWhiten(data, d) {
-const f = 1 + d / 100 *.45, s = 1 - d / 100 *.2;
+const f = 1 + d / 100 *.3, s = 1 - d / 100 *.15;
 for (let i = 0; i < data.length; i += 4) {
 const y =.299 * data[i] +.587 * data[i + 1] +.114 * data[i + 2];
 for (let c = 0; c < 3; c++) data[i + c] = clamp255((y + (data[i + c] - y) * s) * f);

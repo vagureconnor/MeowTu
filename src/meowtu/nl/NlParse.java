@@ -353,8 +353,8 @@ public final class NlParse {
         for (Op o : out) {
             if (o.delta == null || o.op.equals("bw")) continue;
             // 绝对值按参数合法范围钳制（亮度调到80 就该是 80，不是被 60 截断）；
-            // 相对增量仍封顶 60 防一句拉爆。曝光 delta 单位 0.1EV，范围 ±30。
-            int cap = o.op.equals("exposure") ? 30 : (o.absolute ? 100 : 60);
+            // 相对增量仍封顶 85 防一句拉爆。曝光 delta 单位 0.1EV，范围 ±30。
+            int cap = o.op.equals("exposure") ? 30 : (o.absolute ? 100 : 85);
             o.delta = Math.max(-cap, Math.min(cap, o.delta));
             if (o.op.equals("sharpen") && o.absolute) o.delta = Math.max(0, o.delta);
         }

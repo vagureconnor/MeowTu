@@ -802,7 +802,7 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** 示例图：真实摄影山湖日落（内嵌，摄影 Johannes Plenio，来源 Pexels），预设青橙调色。 */
+    /** 示例图：真实摄影橘猫（内嵌，来源 Pexels），预设青橙调色。 */
     private void makeSampleImage() {
         BufferedImage img = StudioHome.samplePhoto();
         editor.setFreshImage(img);
@@ -811,9 +811,9 @@ public class MainFrame extends JFrame {
         canvas.clearCutout();
         canvas.clearPerspective();
         canvas.clearSelection();
-        fileName = "山湖日落.jpg";
+        fileName = "橘猫.jpg";
         editor.setLut(new Lut.State("tealOrange", 100));
         afterStateChange(true);
-        setStatus("山湖日落（" + SamplePhoto.CREDIT + "）· 已应用青橙调色，按 F8 对比，Ctrl + Z 还原");
+        setStatus("橘猫（" + SamplePhoto.CREDIT + "）· 已应用青橙调色，按 F8 对比，Ctrl + Z 还原");
     }
 }
