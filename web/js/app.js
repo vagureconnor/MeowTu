@@ -576,7 +576,9 @@ function tfRotateHandlePos(q) {
   n = { x: n.x / len, y: n.y / len };
   const c = tfCenterOf(q);
   if ((mid.x - c.x) * n.x + (mid.y - c.y) * n.y < 0) n = { x: -n.x, y: -n.y };
-  return { x: mid.x + n.x * 28 / disp, y: mid.y + n.y * 28 / disp };
+  const hp = { x: mid.x + n.x * 28 / disp, y: mid.y + n.y * 28 / disp };
+  if (s) { const m = 14 / disp; hp.x = Math.max(m, Math.min(s.w - m, hp.x)); hp.y = Math.max(m, Math.min(s.h - m, hp.y)); }
+  return hp;
 }
 function tfUpdateFromDrag(e) {
   const P = tfClampP(toImage(e));
@@ -1931,6 +1933,7 @@ const BLEND_MODES = [
       if (done) return;
       done = true;
       const v = input.value.trim();
+      input.remove(); // 先摘掉输入框，否则 renderPanel 见它存在就跳过重绘、面板冻结
       sig = ''; // 强制面板重绘（恢复名称显示）
       if (commit && v && v !== meta.name) {
         if (editor.getActiveLayerIndex && editor.getActiveLayerIndex() !== idx) editor.setActiveLayer(idx);
@@ -2788,12 +2791,12 @@ $('#batchInput').addEventListener('change', async e => {
       ed2.loadCanvas(cv);
       await ed2.applyRecipe(batchRecipe);
       const blob = await ed2.exportBlob({ format: 'png' });
-      downloadBlob(blob, f.name.replace(/\.[^.]+$/, '') + '-配方.png');
+      downloadBlob(blob, f.name.replace(/\.[^.]+$/, '') + '-recipe.png');
       done++;
     } catch (err) { /* 单张失败不中断其余 */ }
     await new Promise(r => setTimeout(r, 120));
   }
-  setStatus(done ? '批量完成：已导出 ' + done + ' 张（文件名带 -配方 后缀）' : '批量失败：一张都没处理成功');
+  setStatus(done ? '批量完成：已导出 ' + done + ' 张（文件名带 -recipe 后缀）' : '批量失败：一张都没处理成功');
 });
 
 /* ---------------- 导出对话框（构成参考 PhotoCraft Export As：格式/质量/
