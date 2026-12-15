@@ -16,7 +16,7 @@ import java.io.InputStream;
 import java.util.List;
 
 /**
- * 主窗口：左工具栏（LOGO+文件/历史/对比快捷操作）｜中央画布｜右侧标签页面板｜底状态栏。
+ * 主窗口：顶部命令栏、左侧工具栏、中央画布、右侧参数页和底部状态栏。
  * 编辑状态（底图/常驻调节参数/曲线/文字/完整状态历史）由 Editor 持有，本类负责布局与 UI 同步。
  */
 public class MainFrame extends JFrame {
@@ -26,6 +26,10 @@ public class MainFrame extends JFrame {
     private static final String[] COMPARE_NAMES = {"不对比", "左右分屏", "滑块擦除", "长按原图"};
     private int compareIndex = 0;
     private JButton compareBtn;
+    private boolean rendering, pending, showAfterRender;
+    private long revision;
+    private final JLabel progress = new JLabel();
+    private final JButton showBtn = new JButton("对比演示  F8");
 
     private final CanvasPanel canvas = new CanvasPanel();
     private final JTabbedPane tabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
@@ -63,13 +67,18 @@ public class MainFrame extends JFrame {
             setSize(Math.max(320, screen.width), Math.max(480, screen.height));
             setMinimumSize(new Dimension(300, 420));
         } else {
-            setSize(1320, 840);
+            Rectangle work = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+            setSize(Math.min(work.width, 1320), Math.min(work.height, 840));
             setMinimumSize(new Dimension(980, 620));
         }
         setLocationRelativeTo(null);
         loadWindowIcon();
         buildMenu();
+        undoBtn.addActionListener(e -> undo());
+        redoBtn.addActionListener(e -> redo());
+        showBtn.addActionListener(e -> showComparison());
         buildLayout();
+        setContentPane(new StudioHome(this::openFile, this::openProject, this::makeSampleImage));
         canvas.setListener(new CanvasPanel.Listener() {
             @Override public void onInteractionEnd() { updateInfo(); }
             @Override public void onZoomChanged() { updateInfo(); }
@@ -102,10 +111,12 @@ public class MainFrame extends JFrame {
     // ---------- 布局 ----------
     private void buildMenu() {
         JMenuBar bar = new JMenuBar();
+        bar.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
         JMenu file = new JMenu("文件");
         file.add(item("打开…", "ctrl O", e -> openFile()));
         file.add(item("保存", "ctrl S", e -> saveFile()));
         file.add(item("导出…", null, e -> exportFile()));
+        file.add(item("体验示例图", null, e -> makeSampleImage()));
         file.addSeparator();
         file.add(item("打开工程…（.meowtu）", null, e -> openProject()));
         file.add(item("保存工程…（.meowtu）", null, e -> saveProject()));
@@ -116,6 +127,7 @@ public class MainFrame extends JFrame {
         JMenu edit = new JMenu("编辑");
         edit.add(item("撤销", "ctrl Z", e -> undo()));
         edit.add(item("重做", "ctrl Y", e -> redo()));
+        edit.add(item("对比演示", "F8", e -> showComparison()));
         JMenu help = new JMenu("帮助");
         help.add(item("关于喵图", null, e -> showAbout()));
         bar.add(file); bar.add(edit); bar.add(help);
@@ -162,7 +174,8 @@ public class MainFrame extends JFrame {
             bottom.add(statusBarPanel, BorderLayout.SOUTH);
             rootPanel.add(bottom, BorderLayout.SOUTH);
         } else {
-            tabs.setPreferredSize(new Dimension(304, 0));
+            tabs.setPreferredSize(new Dimension(350, 0));
+            rootPanel.add(commandBar, BorderLayout.NORTH);
             rootPanel.add(toolbarPanel, BorderLayout.WEST);
             rootPanel.add(canvas, BorderLayout.CENTER);
             rootPanel.add(rightWrap, BorderLayout.EAST);
@@ -186,72 +199,50 @@ public class MainFrame extends JFrame {
             default -> CanvasPanel.Compare.OFF;
         };
         canvas.setCompare(mode);
-        compareBtn.setText("对比");
+        compareBtn.setText(compareIndex == 0 ? "对比" : COMPARE_NAMES[compareIndex]);
         compareBtn.setToolTipText("对比模式：" + COMPARE_NAMES[compareIndex] + "（点一下切换）");
         if (mode == CanvasPanel.Compare.HOLD) setStatus("在画布上按住鼠标即可查看原图");
     }
 
+    private JPanel commandBar;
+
     private JPanel buildToolBar(boolean horizontal) {
-        JPanel bar = new JPanel();
-        // 竖屏：两行网格，所有按钮一屏可见、不用横滑；横屏/桌面：竖排左栏
-        bar.setLayout(horizontal ? new GridLayout(2, 0, 4, 4)
-                : new BoxLayout(bar, BoxLayout.Y_AXIS));
-        bar.setBackground(FlatTheme.BG);
-        bar.setBorder(horizontal ? BorderFactory.createEmptyBorder(4, 4, 4, 4)
-                : BorderFactory.createEmptyBorder(6, 4, 6, 4));
-        // LOGO 放在左栏顶部（按原图比例缩放，不单独占横栏）
-        try (InputStream in = getClass().getResourceAsStream("/meowtu-logo-final.png")) {
-            if (in != null) {
-                java.awt.image.BufferedImage logo = ImageIO.read(in);
-                int w = 44;
-                int h = Math.max(1, (int) Math.round(w * (double) logo.getHeight() / logo.getWidth()));
-                JLabel logoLab = new JLabel(new ImageIcon(logo.getScaledInstance(w, h, Image.SCALE_SMOOTH)));
-                if (horizontal) {
-                    logoLab.setHorizontalAlignment(SwingConstants.CENTER);
-                    logoLab.setBorder(BorderFactory.createEmptyBorder());
-                } else {
-                    logoLab.setAlignmentX(Component.CENTER_ALIGNMENT);
-                    logoLab.setBorder(BorderFactory.createEmptyBorder(2, 0, 4, 0));
-                }
-                bar.add(logoLab);
-            }
-        } catch (Exception ignored) { }
-        JButton openBtn = FlatWidgets.commandButton("打开", FlatIcons.open(16), "打开图片");
-        openBtn.addActionListener(e -> openFile());
-        bar.add(openBtn);
-        JButton saveBtn = FlatWidgets.commandButton("保存", FlatIcons.save(16), "保存当前图片");
-        saveBtn.addActionListener(e -> saveFile());
-        bar.add(saveBtn);
-        JButton exportBtn = FlatWidgets.commandButton("导出", FlatIcons.exportIcon(16), "导出为其它格式");
-        exportBtn.addActionListener(e -> exportFile());
-        bar.add(exportBtn);
-        JButton sampleBtn = FlatWidgets.commandButton("示例图", FlatIcons.image(16), "生成一张测试图");
-        sampleBtn.addActionListener(e -> makeSampleImage());
-        bar.add(sampleBtn);
-        undoBtn.setIcon(FlatIcons.undo(16));
-        undoBtn.setVerticalTextPosition(SwingConstants.BOTTOM);
-        undoBtn.setHorizontalTextPosition(SwingConstants.CENTER);
-        undoBtn.setFont(undoBtn.getFont().deriveFont(10.5f));
-        undoBtn.addActionListener(e -> undo());
-        redoBtn.setIcon(FlatIcons.redo(16));
-        redoBtn.setVerticalTextPosition(SwingConstants.BOTTOM);
-        redoBtn.setHorizontalTextPosition(SwingConstants.CENTER);
-        redoBtn.setFont(redoBtn.getFont().deriveFont(10.5f));
-        redoBtn.addActionListener(e -> redo());
-        bar.add(undoBtn);
-        bar.add(redoBtn);
-        compareBtn = FlatWidgets.commandButton("对比", FlatIcons.image(16), "对比模式：不对比（点一下切换）");
+        JPanel bar = new JPanel(horizontal ? new GridLayout(2, 0, 3, 3) : null);
+        if (!horizontal) bar.setLayout(new BoxLayout(bar, BoxLayout.Y_AXIS));
+        bar.setBorder(BorderFactory.createEmptyBorder(8, 6, 8, 6));
+        commandBar = new JPanel();
+        commandBar.setLayout(new BoxLayout(commandBar, BoxLayout.X_AXIS));
+        commandBar.setBorder(BorderFactory.createEmptyBorder(9, 14, 9, 14));
+        commandBar.setBackground(FlatTheme.BG_PANEL);
+        JPanel row = horizontal ? bar : commandBar;
+        if (!horizontal) {
+            JLabel brand = new JLabel("MeowTu");
+            brand.setForeground(FlatTheme.ACCENT);
+            brand.setFont(brand.getFont().deriveFont(Font.BOLD, 19f));
+            row.add(brand);
+            row.add(Box.createHorizontalStrut(24));
+        }
+        JButton open = new JButton("打开", FlatIcons.open(16));
+        open.addActionListener(e -> openFile());
+        JButton save = new JButton("保存", FlatIcons.save(16));
+        save.addActionListener(e -> saveFile());
+        JButton export = new JButton("导出", FlatIcons.exportIcon(16));
+        export.putClientProperty("flat.primary", true);
+        export.addActionListener(e -> exportFile());
+        compareBtn = new JButton(compareIndex == 0 ? "对比" : COMPARE_NAMES[compareIndex], FlatIcons.image(16));
         compareBtn.addActionListener(e -> cycleCompare());
-        bar.add(compareBtn);
-        JButton fitBtn = FlatWidgets.commandButton("适配", FlatIcons.rect(16), "把图片缩放到窗口大小");
-        fitBtn.addActionListener(e -> canvas.fitZoom());
-        bar.add(fitBtn);
-        if (horizontal) {
-            // 网格模式不放间隔件（会占格子），按钮之间靠网格间隙分隔
-        } else {
-            bar.add(Box.createVerticalStrut(6));
-            bar.add(new JSeparator(SwingConstants.HORIZONTAL));
-            bar.add(Box.createVerticalStrut(6));
+        JButton fit = new JButton("适配", FlatIcons.rect(16));
+        fit.addActionListener(e -> canvas.fitZoom());
+        showBtn.setText(horizontal ? "演示" : "对比演示  F8");
+        for (JButton b : new JButton[]{open, save, undoBtn, redoBtn, fit, compareBtn, showBtn, export}) {
+            b.setVerticalTextPosition(horizontal ? SwingConstants.BOTTOM : SwingConstants.CENTER);
+            b.setHorizontalTextPosition(horizontal ? SwingConstants.CENTER : SwingConstants.RIGHT);
+            b.setBorder(BorderFactory.createEmptyBorder(6, horizontal ? 1 : 12, 6, horizontal ? 1 : 12));
+            b.setFont(b.getFont().deriveFont(horizontal ? 11f : 13f));
+            if (!horizontal && b == fit) row.add(Box.createHorizontalGlue());
+            if (!horizontal && b == undoBtn) row.add(Box.createHorizontalStrut(16));
+            row.add(b);
+            if (!horizontal && b != export) row.add(Box.createHorizontalStrut(6));
         }
         ButtonGroup group = new ButtonGroup();
         CanvasPanel.Tool[] tools = {CanvasPanel.Tool.BROWSE, CanvasPanel.Tool.CROP, CanvasPanel.Tool.TEXT,
@@ -261,6 +252,8 @@ public class MainFrame extends JFrame {
         String[] tips = {"浏览/平移/缩放（滚轮）", "裁剪：拖出选框后到几何页应用", "文字：添加后拖动定位", "抠图：框选主体后到抠图页执行", "透视：点选四角后到几何页矫正"};
         for (int i = 0; i < tools.length; i++) {
             JToggleButton b = FlatWidgets.toolButton(names[i], icons[i], tips[i]);
+            b.putClientProperty("rail", true);
+            b.setAlignmentX(Component.CENTER_ALIGNMENT);
             group.add(b);
             CanvasPanel.Tool t = tools[i];
             b.addActionListener(e -> setTool(t));
@@ -302,7 +295,10 @@ public class MainFrame extends JFrame {
         smartPanel = new SmartPanel(this, editor);
         tabs.addTab("智能", smartPanel);
         tabs.setPreferredSize(new Dimension(304, 0));
-        tabs.addChangeListener(e -> clearPreview());
+        tabs.addChangeListener(e -> {
+            if (tabs.getSelectedIndex() == TAB_FILTERS) filtersPanel.refreshThumbs(false);
+            if (tabs.getSelectedIndex() == TAB_SMART && !rendering) smartPanel.refreshWall(canvas.getImage());
+        });
         JPanel wrap = new JPanel(new BorderLayout());
         wrap.setBackground(FlatTheme.BG);
         wrap.add(tabs, BorderLayout.CENTER);
@@ -315,7 +311,10 @@ public class MainFrame extends JFrame {
         bar.setBorder(BorderFactory.createEmptyBorder(4, 10, 4, 10));
         statusLabel.setForeground(FlatTheme.TEXT_DIM);
         infoLabel.setForeground(FlatTheme.TEXT_FAINT);
-        bar.add(statusLabel, BorderLayout.WEST);
+        progress.setForeground(FlatTheme.ACCENT);
+        progress.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 12));
+        bar.add(progress, BorderLayout.WEST);
+        bar.add(statusLabel, BorderLayout.CENTER);
         bar.add(infoLabel, BorderLayout.EAST);
         return bar;
     }
@@ -450,27 +449,86 @@ public class MainFrame extends JFrame {
             updateInfo();
             return;
         }
-        BufferedImage view = editor.renderView();
-        canvas.setImage(view);
-        java.awt.Dimension doc = editor.getSize();
+        if (getContentPane() != rootPanel) {
+            setContentPane(rootPanel);
+            revalidate();
+        }
+        Dimension doc = editor.getSize();
         canvas.setCoordSize(doc.width, doc.height);
         canvas.setOriginal(originalImage);
-        histogramPanel.refresh(view);
         updateHistoryButtons();
         updateInfo();
+        if (tabs.getSelectedIndex() == TAB_FILTERS) filtersPanel.refreshThumbs(false);
+        if (rendering) { pending = true; return; }
+        startPreview();
+    }
+
+    // 同时最多一个渲染任务和一次待刷新请求。拖动时只计算最新参数。
+    private void startPreview() {
+        rendering = true;
+        pending = false;
+        progress.setText("预览中");
+        long started = revision;
+        var render = editor.previewTask();
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            BufferedImage view = render.get();
+            return new Preview(view, Histogram.compute(view));
+        }).whenCompleteAsync((result, error) -> {
+            rendering = false;
+            if (pending) {
+                // 连续拖动仍逐帧显示，切图、撤销等离散操作后丢弃旧帧。
+                if (started == revision && error == null) canvas.setImage(result.view());
+                startPreview();
+                return;
+            }
+            progress.setText("");
+            if (error != null) {
+                showAfterRender = false;
+                canvas.setImage(null);
+                setStatus("预览失败：" + error.getMessage());
+                return;
+            }
+            canvas.setImage(result.view());
+            histogramPanel.refresh(result.histogram());
+            if (tabs.getSelectedIndex() == TAB_SMART) smartPanel.refreshWall(result.view());
+            if (showAfterRender) {
+                showAfterRender = false;
+                if (isShowing()) showComparison();
+            }
+        }, SwingUtilities::invokeLater);
+    }
+
+    private record Preview(BufferedImage view, Histogram histogram) {}
+
+    private void showComparison() {
+        if (!hasImage()) makeSampleImage();
+        if (rendering) { showAfterRender = true; return; }
+        BufferedImage current = canvas.getImage();
+        if (current == null || originalImage == null) return;
+        Dimension size = editor.getSize();
+        if (size.width != originalImage.getWidth() || size.height != originalImage.getHeight()) {
+            setStatus("原图与当前画布尺寸不同，无法对齐演示");
+            return;
+        }
+        BufferedImage before = Img.resize(originalImage, current.getWidth(), current.getHeight());
+        BufferedImage after = Img.copy(current);
+        Graphics2D g = after.createGraphics();
+        g.scale((double) after.getWidth()/size.width, (double) after.getHeight()/size.height);
+        for (TextObject t : editor.texts()) t.render(g);
+        g.dispose();
+        new CompareShow(before, after).present(this);
     }
 
     /** 引擎状态被离散操作/撤销/重做/载入改变后：同步全部 UI（滑杆、曲线、文字列表、滤镜缩略图）。 */
     private void afterStateChange(boolean fit) {
         canvas.setOverlayImage(null);
         syncUIFromEngine();
-        if (smartPanel != null) smartPanel.refreshWall();
-        filtersPanel.refreshThumbs(false);
-        if (fit) canvas.fitZoom();
+        if (fit) { canvas.setImage(null); canvas.fitZoom(); }
     }
 
     /** 把引擎里的参数/曲线/文字/滤镜回填到各面板——撤销后滑杆数值、曲线点、文字、当前滤镜能原样回来靠这里。 */
     private void syncUIFromEngine() {
+        revision++;
         adjustPanel.syncFromParams(editor.params());
         curvesPanel.refreshFromEngine();
         textPanel.refreshList();
@@ -571,13 +629,20 @@ public class MainFrame extends JFrame {
         JSlider q = new JSlider(10, 100, 92);
         JSpinner scale = new JSpinner(new SpinnerNumberModel(100, 5, 400, 5));
         JLabel estLabel = new JLabel("预估体积：—");
+        // 导出选项为模态，期间文档不变，所有估算和最终写出共享一次合成。
+        BufferedImage source = composite();
         Runnable updateEst = () -> {
             try {
-                BufferedImage img = composite();
+                BufferedImage img = source;
                 int sc = (Integer) scale.getValue();
+                String fmt = (String) fmtBox.getSelectedItem();
+                q.setEnabled("jpg".equals(fmt));
+                if (!"jpg".equals(fmt) && !"png".equals(fmt)) {
+                    estLabel.setText("体积以导出文件为准");
+                    return;
+                }
                 if (sc != 100) img = Img.resize(img, Math.max(1, img.getWidth() * sc / 100), Math.max(1, img.getHeight() * sc / 100));
                 java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                String fmt = (String) fmtBox.getSelectedItem();
                 boolean ok;
                 if ("jpg".equals(fmt)) {
                     javax.imageio.ImageWriter w = ImageIO.getImageWritersByFormatName("jpeg").next();
@@ -586,15 +651,13 @@ public class MainFrame extends JFrame {
                     wp.setCompressionQuality(q.getValue() / 100f);
                     BufferedImage rgb = new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_RGB);
                     Graphics2D gg = rgb.createGraphics(); gg.setColor(java.awt.Color.WHITE); gg.fillRect(0, 0, rgb.getWidth(), rgb.getHeight()); gg.drawImage(img, 0, 0, null); gg.dispose();
-                    w.setOutput(ImageIO.createImageOutputStream(bos));
-                    w.write(null, new javax.imageio.IIOImage(rgb, null, null), wp);
-                    w.dispose();
+                    try (var stream = ImageIO.createImageOutputStream(bos)) {
+                        w.setOutput(stream);
+                        w.write(null, new javax.imageio.IIOImage(rgb, null, null), wp);
+                    } finally { w.dispose(); }
                     ok = true;
-                } else if ("png".equals(fmt) || "bmp".equals(fmt)) {
-                    ok = ImageIO.write(img, fmt, bos);
                 } else {
-                    estLabel.setText("预估体积：该格式导出后可见");
-                    return;
+                    ok = ImageIO.write(img, fmt, bos);
                 }
                 if (ok) estLabel.setText(String.format("预估体积：约 %.1f KB（%d×%d）", bos.size() / 1024.0, img.getWidth(), img.getHeight()));
             } catch (Exception ex) {
@@ -615,7 +678,7 @@ public class MainFrame extends JFrame {
         fc.setSelectedFile(new File("meowtu-export." + fmt));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
-            Formats.save(fc.getSelectedFile(), composite(), fmt, q.getValue() / 100f, (Integer) scale.getValue());
+            Formats.save(fc.getSelectedFile(), source, fmt, q.getValue() / 100f, (Integer) scale.getValue());
             setStatus("已导出 " + fc.getSelectedFile().getName());
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "导出失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
@@ -631,7 +694,7 @@ public class MainFrame extends JFrame {
         try {
             String json = java.nio.file.Files.readString(fc.getSelectedFile().toPath(), java.nio.charset.StandardCharsets.UTF_8);
             ProjectIO.importProject(editor, json);
-            BufferedImage flat = editor.bakeComposite();
+            BufferedImage flat = editor.bakeCurrent();
             originalImage = flat;
             fileName = fc.getSelectedFile().getName();
             afterStateChange(true);
@@ -686,33 +749,15 @@ public class MainFrame extends JFrame {
 
     /** 生成一张色彩丰富的示例图，方便无图时体验全部功能。 */
     private void makeSampleImage() {
-        int w = 960, h = 640;
-        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        GradientPaint sky = new GradientPaint(0, 0, new Color(0x7EC8E3), 0, h * 2 / 3, new Color(0xF7E8C3));
-        g.setPaint(sky);
-        g.fillRect(0, 0, w, h);
-        g.setColor(new Color(0xFFD93D));
-        g.fillOval(w - 220, 60, 110, 110);
-        g.setColor(new Color(0x5B8C5A));
-        g.fillPolygon(new int[]{0, 260, 520}, new int[]{430, 210, 430}, 3);
-        g.setColor(new Color(0x49744A));
-        g.fillPolygon(new int[]{300, 560, 820}, new int[]{440, 240, 440}, 3);
-        g.setColor(new Color(0x77B255));
-        g.fillRect(0, 430, w, h - 430);
-        g.setColor(new Color(0xE5534B));
-        g.fillOval(120, 460, 90, 90);
-        g.setColor(new Color(0x4A9EFF));
-        g.fillOval(240, 480, 60, 60);
-        g.setColor(new Color(255, 255, 255, 200));
-        g.fillOval(80, 90, 150, 44);
-        g.fillOval(150, 70, 110, 40);
-        g.dispose();
+        BufferedImage img = StudioHome.landscape();
         editor.setFreshImage(img);
         originalImage = img;
-        fileName = "示例图.png";
+        canvas.clearCrop();
+        canvas.clearCutout();
+        canvas.clearPerspective();
+        fileName = "暮色湖畔.png";
+        editor.setLut(new Lut.State("blackGold", 92));
         afterStateChange(true);
-        setStatus("示例图已生成，可以开始试用各功能");
+        setStatus("暮色湖畔  ·  已应用黑金调色，按 F8 演示对比，Ctrl + Z 还原");
     }
 }

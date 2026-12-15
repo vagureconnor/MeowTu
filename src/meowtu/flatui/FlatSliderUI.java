@@ -11,7 +11,7 @@ public class FlatSliderUI extends BasicSliderUI {
 
     public FlatSliderUI(JSlider s) { super(s); }
 
-    @Override protected Dimension getThumbSize() { return new Dimension(14, 14); }
+    @Override protected Dimension getThumbSize() { return new Dimension(12, 12); }
 
     @Override public void paintTrack(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
@@ -22,9 +22,12 @@ public class FlatSliderUI extends BasicSliderUI {
         g2.setColor(FlatTheme.BG_DARK);
         g2.fill(new RoundRectangle2D.Float(trackRect.x, cy - th / 2f, trackRect.width, th, th, th));
         // 已填充段
-        int fillW;
+        int left = trackRect.x, fillW;
         if (slider.getOrientation() == JSlider.HORIZONTAL) {
-            fillW = thumbRect.x + thumbRect.width / 2 - trackRect.x;
+            int base = slider.getMinimum() < 0 && slider.getMaximum() > 0 ? xPositionForValue(0) : left;
+            int pos = thumbRect.x + thumbRect.width / 2;
+            left = Math.min(base, pos);
+            fillW = Math.abs(pos - base);
         } else {
             fillW = trackRect.height - (thumbRect.y + thumbRect.height / 2 - trackRect.y);
             // 竖直滑杆极少用，简单处理：整段底色
@@ -32,7 +35,7 @@ public class FlatSliderUI extends BasicSliderUI {
         }
         if (fillW > 0) {
             g2.setColor(slider.isEnabled() ? FlatTheme.ACCENT : FlatTheme.ACCENT_SOFT);
-            g2.fill(new RoundRectangle2D.Float(trackRect.x, cy - th / 2f, fillW, th, th, th));
+            g2.fill(new RoundRectangle2D.Float(left, cy - th / 2f, fillW, th, th, th));
         }
         g2.dispose();
     }

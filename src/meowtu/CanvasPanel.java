@@ -264,7 +264,7 @@ public class CanvasPanel extends JPanel {
         if (img == null) {
             g.setColor(FlatTheme.TEXT_FAINT);
             g.setFont(getFont().deriveFont(15f));
-            String s = "打开一张图片开始编辑，或点顶栏「示例图」生成测试图";
+            String s = "正在生成预览…";
             FontMetrics fm = g.getFontMetrics();
             g.drawString(s, (getWidth() - fm.stringWidth(s)) / 2, getHeight() / 2);
             return;
@@ -276,8 +276,10 @@ public class CanvasPanel extends JPanel {
 
         // 棋盘格
         int cell = 10;
-        for (int y = iy; y < iy + ih; y += cell) {
-            for (int x = ix; x < ix + iw; x += cell) {
+        int startY = iy + Math.max(0, -iy / cell) * cell;
+        int startX = ix + Math.max(0, -ix / cell) * cell;
+        for (int y = startY; y < Math.min(getHeight(), iy + ih); y += cell) {
+            for (int x = startX; x < Math.min(getWidth(), ix + iw); x += cell) {
                 boolean dark = (((x - ix) / cell) + ((y - iy) / cell)) % 2 == 0;
                 g.setColor(dark ? FlatTheme.CHECKER_A : FlatTheme.CHECKER_B);
                 g.fillRect(x, y, Math.min(cell, ix + iw - x), Math.min(cell, iy + ih - y));
@@ -302,13 +304,15 @@ public class CanvasPanel extends JPanel {
             tag(g, "原图", ix + 6, iy + 6);
             tag(g, "当前", ix + iw - 6 - 28, iy + 6);
         } else if (compare == Compare.SLIDE && origFits) {
-            g.drawImage(cur, ix, iy, iw, ih, null);
             int sx = slideScreenX();
-            int ow = (int) ((sx - ix) / s);
-            if (ow > 0) {
-                int srcW = Math.min((int) Math.round(ow * (double) orig.getWidth() / cw), orig.getWidth());
-                g.drawImage(orig, ix, iy, sx, iy + ih, 0, 0, srcW, orig.getHeight(), null);
-            }
+            Graphics2D left = (Graphics2D) g.create();
+            left.clipRect(ix, iy, sx - ix, ih);
+            left.drawImage(orig, ix, iy, iw, ih, null);
+            left.dispose();
+            Graphics2D right = (Graphics2D) g.create();
+            right.clipRect(sx, iy, ix + iw - sx, ih);
+            right.drawImage(cur, ix, iy, iw, ih, null);
+            right.dispose();
             g.setColor(FlatTheme.ACCENT);
             g.fillRect(sx - 1, iy, 2, ih);
             g.fillOval(sx - 9, iy + ih / 2 - 9, 18, 18);
@@ -320,8 +324,14 @@ public class CanvasPanel extends JPanel {
         }
 
         // 文字对象
-        if (overlayImage == null) {
+        if (overlayImage == null && !useOrig) {
             Graphics2D tg = (Graphics2D) g.create();
+            int start = !origFits ? ix : switch (compare) {
+                case SLIDE -> slideScreenX();
+                case SPLIT -> ix + iw / 2;
+                default -> ix;
+            };
+            tg.clipRect(start, iy, ix + iw - start, ih);
             tg.translate(ix, iy);
             tg.scale(s, s);
             tg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -350,6 +360,7 @@ public class CanvasPanel extends JPanel {
             }
         }
         // 边框
+        g.setStroke(new BasicStroke(1f));
         g.setColor(FlatTheme.BORDER);
         g.drawRect(ix, iy, iw, ih);
     }

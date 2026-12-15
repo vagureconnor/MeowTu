@@ -107,7 +107,7 @@ public final class Lut {
     private static final Map<String, Table> cubeCache = new HashMap<>();
 
     /** 状态 → 表；无效状态返回 null（与 lut.js resolve 同义）。 */
-    public static Table resolve(State st) {
+    public static synchronized Table resolve(State st) {
         if (st == null || st.id == null) return null;
         if ("custom".equals(st.id)) {
             if (st.cube == null || st.cube.isEmpty()) return null;

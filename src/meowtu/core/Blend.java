@@ -61,7 +61,13 @@ public final class Blend {
      */
     public static void compositeInto(int[] dst, int[] src, String mode, double opacity, byte[] mask) {
         int n = Math.min(dst.length, src.length);
+        // 普通图层完全覆盖或落在透明背景上时，无需浮点混色。
+        boolean plain = opacity == 1 && mask == null && "normal".equals(mode);
         for (int i = 0; i < n; i++) {
+            if (plain && (src[i] >>> 24) != 0 && ((src[i] >>> 24) == 255 || (dst[i] >>> 24) == 0)) {
+                dst[i] = src[i];
+                continue;
+            }
             double as = (src[i] >>> 24) / 255.0 * opacity * (mask != null ? (mask[i] & 0xFF) / 255.0 : 1.0);
             if (as <= 0) continue;
             double ab = (dst[i] >>> 24) / 255.0;

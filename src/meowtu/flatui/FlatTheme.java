@@ -7,24 +7,24 @@ import java.awt.*;
 
 /**
  * 喵图自写深色主题：颜色常量 + 一次性装配所有 Swing 委托类。
- * 观感对标现代深色编辑器：背景 #2B2B2B 系，强调蓝 #4A9EFF。
+ * 观感对标现代深色编辑器：背景 #191D26 系，强调蓝 #689FFF。
  */
 public final class FlatTheme {
-    public static final Color BG = new Color(0x2B2B2B);
-    public static final Color BG_DARK = new Color(0x1E1E1E);
-    public static final Color BG_PANEL = new Color(0x323232);
-    public static final Color BG_RAISED = new Color(0x3C3C3C);
-    public static final Color BG_HOVER = new Color(0x454545);
-    public static final Color BG_PRESS = new Color(0x505050);
-    public static final Color BORDER = new Color(0x4A4A4A);
-    public static final Color BORDER_SOFT = new Color(0x3D3D3D);
-    public static final Color TEXT = new Color(0xE8E8E8);
-    public static final Color TEXT_DIM = new Color(0xA6A6A6);
-    public static final Color TEXT_FAINT = new Color(0x7A7A7A);
-    public static final Color ACCENT = new Color(0x4A9EFF);
-    public static final Color ACCENT_DARK = new Color(0x2F6FD0);
-    public static final Color ACCENT_SOFT = new Color(0x3A5A86);
-    public static final Color CANVAS = new Color(0x232323);
+    public static final Color BG = new Color(0x191D26);
+    public static final Color BG_DARK = new Color(0x10131A);
+    public static final Color BG_PANEL = new Color(0x202631);
+    public static final Color BG_RAISED = new Color(0x2B3241);
+    public static final Color BG_HOVER = new Color(0x37435B);
+    public static final Color BG_PRESS = new Color(0x294168);
+    public static final Color BORDER = new Color(0x465168);
+    public static final Color BORDER_SOFT = new Color(0x303947);
+    public static final Color TEXT = new Color(0xF0F4FB);
+    public static final Color TEXT_DIM = new Color(0xB8C3D7);
+    public static final Color TEXT_FAINT = new Color(0x95A4BF);
+    public static final Color ACCENT = new Color(0x689FFF);
+    public static final Color ACCENT_DARK = new Color(0x3466CF);
+    public static final Color ACCENT_SOFT = new Color(0x425D87);
+    public static final Color CANVAS = new Color(0x0F1219);
     public static final Color CHECKER_A = new Color(0x3A3A3A);
     public static final Color CHECKER_B = new Color(0x2E2E2E);
     public static final Color DANGER = new Color(0xE5534B);
@@ -34,7 +34,7 @@ public final class FlatTheme {
 
     /** 在创建任何窗口前调用一次。 */
     public static void install() {
-        Font font = new Font(Font.SANS_SERIF, Font.PLAIN, 13);
+        Font font = new Font("Microsoft YaHei UI", Font.PLAIN, 13);
         FontUIResource fui = new FontUIResource(font);
         UIManager.put("Label.font", fui);
         UIManager.put("Button.font", fui);

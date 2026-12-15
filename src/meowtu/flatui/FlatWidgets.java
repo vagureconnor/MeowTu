@@ -11,7 +11,7 @@ public final class FlatWidgets {
     public static JLabel section(String text) {
         JLabel l = new JLabel(text);
         l.setAlignmentX(Component.LEFT_ALIGNMENT);
-        l.setForeground(FlatTheme.TEXT_DIM);
+        l.setForeground(FlatTheme.ACCENT);
         l.setFont(l.getFont().deriveFont(Font.BOLD, 12f));
         l.setBorder(BorderFactory.createEmptyBorder(8, 2, 4, 2));
         return l;

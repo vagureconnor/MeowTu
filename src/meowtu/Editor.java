@@ -313,7 +313,7 @@ public class Editor {
             if (!l.visible || l.opacity <= 0) continue;
             if (l.kind.equals("adj")) {
                 if (!l.editsActive()) continue;
-                BufferedImage backdrop = Img.fromPixels(w, h, acc.clone());
+                BufferedImage backdrop = Img.fromPixels(w, h, acc);
                 BufferedImage adjusted = runLayerPipeline(l, backdrop, false);
                 int[] ap = Img.pixels(adjusted);
                 double k = l.opacity, u = 1 - k;
@@ -346,22 +346,38 @@ public class Editor {
         return compositeStack(layers, d.width, d.height);
     }
 
-    /** 当前显示图：预览分辨率合成（每层先降采样再过管线，与网页版预览口径一致）。 */
-    public BufferedImage renderView() {
-        if (layers.isEmpty()) return null;
-        java.awt.Dimension d = getSize();
-        double s = Math.min(1.0, (double) PREVIEW_MAX_SIDE / Math.max(d.width, d.height));
-        if (s >= 1.0) return bakeComposite();
-        int pw = Math.max(1, (int) Math.round(d.width * s)), ph = Math.max(1, (int) Math.round(d.height * s));
-        List<Layer> prev = new ArrayList<>();
-        for (Layer l : layers) {
-            Layer c = l.copy();
-            if (c.canvas != null) c.canvas = Img.resize(l.canvas, pw, ph);
-            if (c.mask != null) c.mask = Img.resize(l.mask, pw, ph);
-            prev.add(c);
+    // 像素不可变。限制缓存的缩略图数量，弱键避免延长原图寿命。
+    private final Map<BufferedImage, BufferedImage> thumbnails = new java.util.WeakHashMap<>();
+
+    private synchronized BufferedImage thumbnail(BufferedImage src, int w, int h) {
+        BufferedImage small = thumbnails.get(src);
+        if (small == null || small.getWidth() != w || small.getHeight() != h) {
+            small = Img.resize(src, w, h);
+            if (thumbnails.size() >= 12) thumbnails.clear();
+            thumbnails.put(src, small);
         }
-        return compositeStack(prev, pw, ph);
+        return small;
     }
+
+    /** 在调用线程冻结参数，返回的任务仅访问快照，可交给后台线程。 */
+    java.util.function.Supplier<BufferedImage> previewTask() {
+        if (layers.isEmpty()) return () -> null;
+        java.awt.Dimension d = getSize();
+        double scale = Math.min(1.0, (double) PREVIEW_MAX_SIDE / Math.max(d.width, d.height));
+        int w = Math.max(1, (int) Math.round(d.width * scale));
+        int h = Math.max(1, (int) Math.round(d.height * scale));
+        List<Layer> prev = new ArrayList<>();
+        for (Layer l : layers) if (l.visible && l.opacity > 0) prev.add(l.copy());
+        return () -> {
+            if (scale < 1) for (Layer c : prev) {
+                if (c.canvas != null) c.canvas = thumbnail(c.canvas, w, h);
+                if (c.mask != null && c.maskEnabled) c.mask = thumbnail(c.mask, w, h);
+            }
+            return compositeStack(prev, w, h);
+        };
+    }
+
+    public BufferedImage renderView() { return previewTask().get(); }
 
     /** 兼容旧 API：当前效果的预览分辨率版本。 */
     public BufferedImage renderPreview() { return renderView(); }

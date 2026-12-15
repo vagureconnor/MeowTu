@@ -36,9 +36,9 @@ public class HistogramPanel extends JPanel {
         add(stats, BorderLayout.SOUTH);
     }
 
-    public void refresh(java.awt.image.BufferedImage img) {
-        if (img == null) { hist = null; stats.setText("—"); view.repaint(); return; }
-        hist = Histogram.compute(img);
+    public void refresh(Histogram result) {
+        if (result == null) { hist = null; stats.setText("—"); view.repaint(); return; }
+        hist = result;
         stats.setText(String.format("<html>明度 均值 %.0f · 中位数 %.0f · 标准差 %.0f<br>R %.0f　G %.0f　B %.0f（通道均值）</html>",
                 hist.mean[Histogram.LUM], hist.median[Histogram.LUM], hist.std[Histogram.LUM],
                 hist.mean[Histogram.R], hist.mean[Histogram.G], hist.mean[Histogram.B]));

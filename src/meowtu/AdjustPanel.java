@@ -24,12 +24,14 @@ public class AdjustPanel extends JPanel {
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         body.setOpaque(false);
 
+        body.setBorder(BorderFactory.createEmptyBorder(4, 14, 14, 12));
+        body.add(FlatWidgets.section("光线"));
         exposure = row(body, "曝光", -30, 30, 0.1);
         brightness = row(body, "亮度", -100, 100, 1);
         contrast = row(body, "对比度", -100, 100, 1);
+        body.add(FlatWidgets.section("颜色"));
         temperature = row(body, "色温", -100, 100, 1);
         tint = row(body, "色调", -100, 100, 1);
-        body.add(FlatWidgets.section("颜色"));
         saturation = row(body, "饱和度", -100, 100, 1);
         vibrance = row(body, "自然饱和", -100, 100, 1);
         body.add(FlatWidgets.section("影调"));
@@ -48,7 +50,7 @@ public class AdjustPanel extends JPanel {
         btnRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         btnRow.add(reset);
         body.add(btnRow);
-        JLabel hint = new JLabel("拖动即生效 · 数值常驻可调回 · 松手记一步可撤销 · 双击名称重置单项");
+        JLabel hint = new JLabel("双击名称重置单项    ·    Ctrl + Z 撤销");
         hint.setAlignmentX(Component.LEFT_ALIGNMENT);
         hint.setForeground(meowtu.flatui.FlatTheme.TEXT_FAINT);
         hint.setFont(hint.getFont().deriveFont(11f));

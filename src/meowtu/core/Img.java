@@ -1,8 +1,8 @@
 package meowtu.core;
 
 import java.awt.*;
-import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
+import java.awt.image.BufferedImage;
 
 /** 图像基础工具：拷贝、像素数组互转、缩放、盒式模糊。内部统一用 ARGB。 */
 public final class Img {
@@ -18,14 +18,16 @@ public final class Img {
         return dst;
     }
 
-    /** 若已是可直读的 INT_ARGB 直接返回其数据数组，否则拷贝后返回新图数据。 */
+    /** 始终返回独立数组。ARGB 栅格按行复制，兼容带偏移、跨距的子图。 */
     public static int[] pixels(BufferedImage img) {
+        if (img.getType() == BufferedImage.TYPE_INT_ARGB)
+            return (int[]) img.getRaster().getDataElements(0, 0, img.getWidth(), img.getHeight(), null);
         return img.getRGB(0, 0, img.getWidth(), img.getHeight(), null, 0, img.getWidth());
     }
 
     public static BufferedImage fromPixels(int w, int h, int[] px) {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-        img.setRGB(0, 0, w, h, px, 0, w);
+        img.getRaster().setDataElements(0, 0, w, h, px);
         return img;
     }
 

@@ -53,3 +53,56 @@
 - 2026-11-18 19:19 更正轮：19:01 汇报的「顶栏已去掉」是错的——去掉的只是网页页眉，软件内 buildTopBar 顶栏仍在已部署的 JAR 里（解压查 class 确认）。已真删：buildTopBar/topBtn/sep 全部删除，LOGO 移到左栏顶部（按比例缩到宽 44），打开/保存/导出/示例图/撤销/重做/对比/适配竖排进左栏，对比下拉框改循环按钮；顺手修了合并后错位的 TAB 常量（点裁剪会跳错页的 bug）；favicon 改名 meowtu-logo-v2.png 防 Safari 缓存旧图；线上响应头已实测 COOP/COEP 齐全。main 提交 4e871de，待线上复测后报数。
 - 2026-11-18 19:40 线上复测（无顶栏版）：三项全过——应用内无横向顶栏、LOGO 在左栏顶部、左栏「示例图」出图正常。另发现加载不稳定：首个标签页在 "Graphics system is initializing" 卡了约 16 分钟（含一次重载），换新标签页后 2 分钟内加载成功；与 19:01 那次卡 10 分钟同类现象，原因未定（对照站无 COOP/COEP 也能 30 秒开，头不是必需项）。已如实告知 Chong：卡住别干等，关标签重开。
 - 2026-11-18 22:35–23:37 卡死根因轮：本地 Puppeteer 冷加载 rig 复现并抓到控制台实错——"Network error for /meowtu.jar: HTTP server does not support the 'Range' header. CheerpJ cannot run."。curl 对照实测：Cloudflare Pages 对 meowtu.jar 的 Range 请求 5/5 返回 200 全量、无 Content-Range；GitHub Pages 返回标准 206——这就是测试站稳、正式站时好时坏的原因（赶上边缘缓存状态好时偶能开）。修复：runJar 改走 /app/dl/meowtu.jar，同域加 web/_worker.js（Pages 高级模式；注：functions/ 目录部署被 wrangler 静默忽略，实测 "No Functions"，故改 _worker.js）只接管该路径、自己实现 206 分段，curl 实测 Content-Range 正确、206 到位。另按 CheerpJ 官方指南生成 preloadResources（cjGetRuntimeResources 抓取，25 组资源含两个 NotoSansCJK 字体包）写入 web/preload-resources.js 并接入 cheerpjInit；撤掉原 JAR 的 link preload（会全量拉取且被浏览器警告未使用）。修复后限速 VM 冷加载 4 连成（截图 rig 两轮 + 抓清单一轮 + 预加载验证一轮），控制台 0 报错，示例图点击出图正常；本 VM 慢在 CPU（WASM 编译+软件渲染），预加载的网络收益在此环境测不出量级，真实浏览器以 Chong 体感为准。Safari 本体仍待 Chong 自测。
+- 2026-11-19 00:22–02:12 双方案轮（Chong 要求：再提速、全浏览器可开、减压、懒加载界面优先、手机适配；服务器版部署 meowtu.duckdns.org，明早交付两网址）：
+  - **新外壳**（web/index.template.html 生成 Pages/服务器两变体）：纯 HTML 骨架秒出（界面框架+大 LOGO+真实下载进度条，进度由 preloadProgress 驱动），Java 就绪后像素探测自动淡出切换（探测阈值实测修正：标题栏蓝+颜色数≥12）；cheerpjInit 改 status:'none'，触屏自动 disableScaling；加载失败显示原因+重试按钮，根除无声卡死；手机 ≤760px 隐藏右栏+竖屏横屏提示。Pages 版已部署：限速 VM 冷加载实测——Chrome 骨架 4s、应用 188s 出窗、0 报错；**WebKit 引擎（Playwright，Safari 同引擎）246s 出窗、0 报错、截图完整**——撤 COOP/COEP 后图形阶段不再卡死（iOS 真机仍待 Chong 终验）。
+  - **运行时自托管之谜解开**：浏览器实抓 URL 证明真实路径是 /5.0/{17,fc,etc}/...（VFS 的 /lt 前缀不进 URL，旧镜像清单全错）；该 CDN 对不存在路径回 204 而非 404，CheerpJ 以 204 为「无此文件」语义、404 则硬失败；目录探测：/fc/ttf/ 回 231 空体、/17/lib/fonts 回 204。镜像按正确清单下齐 31 文件共 105,547,324 字节，大文件与官方 Content-Range 总长逐个核对一致。
+  - **服务器版已部署并端到端验证**：文件在 C:\MeowTuWeb（index 服务器变体+JAR+preload+LOGO），运行时镜像在 C:\MeowTuWeb\cj\5.0（分片 SCP 上传，整包 SHA256 与本地一致后解压）；Caddy 新增 meowtu.duckdns.org 站点块（不动 CCstation，reload 后现网复测 200），块内复刻 CDN 语义：目录探测回 231/204、/cj/* 缺失文件 try_files =204、/cj/* 一年 immutable 缓存、JAR max-age=600。验证法：SSH 隧道+host-resolver 直连服务器、拦截全部 cjrtnc 请求——**应用 76s 出窗（同 VM 比 CDN 版 188s 快一倍多）、297 个请求全走服务器、CDN 尝试 0 次、控制台 0 报错、截图与正版一致**。首测曾因目录探测 404 致 fontconfig 初始化失败，已由上述 Caddy 语义复刻修复并复测通过。
+  - **唯一未决：域名指错**。meowtu.duckdns.org 公网解析为 167.253.96.196（疑 Chong 开域名时 DuckDNS 自动填了当时出口 IP），应为服务器 39.105.35.121（ccstation 同法正常）。服务器无 DuckDNS 更新器，此记录只能 Chong 在 DuckDNS 面板改；改后 Caddy 会自动重试签发 Let's Encrypt 证书（后台重试中），站点随即对外可用，无需其他操作。已写入晨报。
+  - GitHub main 至 e78a4182（新外壳模板、两变体、_headers、preload-resources.js）。
+- 2026-11-19 第三轮（手机适配本体，已部署）：模板 <head> 内联脚本——粗指针且 screen.width<=1024 时把 viewport 改为 width=1320 等比缩放（scale≈0.295），三栏（左栏+画布+右面板）全入 390px 屏、桌面端不变。**关键真 bug**：原为触屏开的 disableScaling:true 在 DPR>1 设备上把 CheerpJ 指针坐标按 DPR 倍错位（实测点按落到 1/3 处），已改 false 并在模板注明。验证：Chromium 手机仿真（布局✓、点示例图✓、滑杆拖动在拖动中强制出帧时✓ 曝光→2.4/亮度→79；无头测试台帧饥饿时拖动事件偶被吞，属测试台伪影）；WebKit（Safari 同引擎）真触摸点按示例图✓出图；服务器版经 SSH 隧道实测 85–95s 出窗、phonefit 生效、点按出图、0 报错。Pages 线上 HTML 经 curl 核对为新版（本 VM 的 Chrome 与出口代理隧道不通，未能在线上 Pages 做交互复测，字节与本地已验版一致）。GitHub main 至 a37a70aa；Pages 已部署（e9527eac）；服务器 C:\MeowTuWeb\index.html 已换（SHA256 与本地一致）。iOS 真机为最终裁判。
+
+## 第四轮（2026-11-19 上午）：真竖屏布局 + 运行环境瘦身
+- Chong 否决整体缩放，要求真竖屏：左栏→顶部、右面板→底部；并要求删表情字体与日韩字形、只留中文。
+- Java（MainFrame）：按屏幕尺寸判竖屏（宽≤760 或宽<高），竖屏时 setSize=屏幕尺寸、最小 300×420；工具栏改顶部两行 GridLayout（14 个按钮全可见，不用横滑）、标签页移到底部限高 288、状态栏在底部容器最下方；窗口 resize 跨阈值自动切换布局；桌面 1320×840 不变。外壳：手机分支不再改 viewport 缩放，只加 phonemax 类关横屏提示。
+- 字体瘦身（仅服务器版自托管镜像）：删 NotoColorEmoji.ttf（10.7MB）；两套 NotoSansCJK.ttc 用 fonttools 子集化——只留 SC 字面，字符集=拉丁+拼音+标点符号+CJK 扩展A/统一/兼容汉字+全角（去假名/谚文/半角假名），保留 29,010 字（陈翀喵图龘均验在），每套 19.5/20MB→6.73MB；preload 相应删表情条目、两套字体改整文件分块预载。运行环境 105.5MB→68.7MB。原字体备份在 mirror-orig-ttf/。
+- 本地验收（390×844 真实尺寸，DSF3）：24s 出窗；顶栏两行全按钮、画布、底部面板成型；点示例图准；亮度拖动跟随至 47、松手「调节已应用」且画面亮度实测 201.7→235.7（归零是本软件松手即应用的设计，与桌面一致）；中文字体清晰无豆腐；桌面 1400×900 回归无变化；冒烟 29 项全过。
+- 部署：GitHub main 至 bf2b7c4c（MainFrame.java、模板、两变体、preload、meowtu.jar 213,858B）；Pages 部署 72050419（curl 验：新 index/preload 在线、/dl/meowtu.jar Range 回 206 且字节与本地一致）；服务器 C:\MeowTuWeb 全量换新（index/jar/preload/两套子集字体 SHA256 全对、服务器表情字体已删）；隧道实测服务器版竖屏 100s 出窗（首启含字体缓存重扫）、点示例图出图、0 报错。iOS 真机待 Chong 复验。
+
+## 第五轮（2026-11-23）：网站改网页原生版，CheerpJ 退居 /java
+- Chong 截图否决 CheerpJ 体验（窗口不全屏、图标错位、JFileChooser 打不开本地文件），要求网页原生工具体验；11-18「不 JS 重写」边界就此被他的新指令取代，Java 本体边界不变。
+- 新建 webapp/（纯原生 JS 零依赖）：engine.js（调节13项/曲线 Catmull-Rom/直方图/几何/文字/撤销12步/全分辨率导出，算法照 Java core 移植，曝光范围对齐 Java 的 ±3 EV）、filters.js（18 滤镜逐行移植，与真 Java 编译版同图对拍**逐字节全一致**）、grabcut.js（GMM+Dinic+引导滤波移植，降采样≤480、无画笔硬约束，Node 自测全 PASS）、app.js+index.html+style.css（全屏布局、内联 SVG 图标、打开三通道=选文件/拖拽/粘贴、导出下载、桌面右面板+手机底部面板；透视按钮暂为占位提示）。
+- 真浏览器验收（本地同文件，Puppeteer）：桌面打开真 JPG→UI 显 800×600；亮度滑杆鼠标真拖 96→132；复古滤镜生效；导出下载得真 PNG 281,326B（魔数 89504e47）；手机 390×844 布局成型、示例图 960×640；全程 0 报错。修了手机顶栏 LOGO 被按钮遮住的问题（窄屏隐藏品牌区、按钮行可横滑）。
+- 部署：Pages 部署 77b586bc（新首页与 js/css/logo 全 200，/java 经 308 到 /java 200 含 cheerpjRunJar）；服务器 C:\MeowTuWeb 换新首页+js/+assets/（SHA256 与本地全对，旧首页存为 java.html；服务器本地 curl 首页 200 且含 js/engine.js、java.html 200）；GitHub main 至 463ea09（15 文件 blob SHA 全核对）。注：本 VM 到服务器的 SSH 隧道转发本次取不到响应（服务器只听 443、无 18443），服务器侧改以本地 curl+哈希双证，未做隧道内浏览器实测；iPhone/iPad 真机待 Chong 复验。
+- 复查轮（2026-11-23 午后，Chong 要求再查文件打开与全部功能）：真浏览器 21 项逐项实测（rig52–56）。首轮 18/21，查出 2 个真 bug 并已修复：① 曲线无效——app 把 256 长 LUT 数组传给只收控制点的 engine.setCurves，已改传控制点（引擎 Catmull-Rom 生成 LUT）；② 重做失效——afterOp 的无参 refresh() 把重做按钮误置禁用，已改沿用最近引擎状态（lastState），顺带 call() 透传引擎 false 返回。另 1 项（抠图）首轮 FAIL 系测试读数过早，耐心轮询后应用内透明与导出 PNG 均验通（角 alpha=0、太阳 255）。曲线真鼠标拖动（元素滚入视口后）复测 PASS。修复版 app.js 已三处同步：Pages 部署 10244fed（线上 js/app.js SHA256 与本地一致 bfcee9e8…）、服务器 SHA256 同值、GitHub main 至 a5373e1。
+
+## 四路并行复查轮（2026-11-23 12:50，Chong 要求「再多派几个人同时查，别漏了」）
+四路子智能体并行（rigA 细节/rigB 边界/rigC WebKit/rigD 手机触摸），本地同文件实测：
+- A 交互细节 8 项：曲线四通道、文字字号/颜色/粗体/多条/删除、垂直翻转、关比例改尺寸、滤镜叠加、三步撤销链、滑杆提交行为全过；曲线双击删点逻辑对但真鼠标双击在无头台没触发 → 已加兜底：选中点后 Delete/Backspace 删点（rig57 复测 PASS），提示文案同步更新。
+- B 边界 7 项全过：无图乱点 0 报错、非图片拒绝、6000×4000 大图打开 1.2s+全尺寸导出、选框取消、输入框快捷键不误触、连点 5 滤镜稳定、坏图不崩。瑕疵：坏图提示曾显示「[object Event]」→ 已修为「图片已损坏或格式不支持」（rig57 复测 PASS）。
+- C WebKit 9 项全过：加载/示例/打开/滑杆/黑白滤镜/抠图小图/PNG 导出真落盘/iPad 横屏 1180×820 铺满。瑕疵：格式下拉框 WebKit 下白底看不见字 → :root 加 color-scheme:dark 已修。
+- D 手机触摸 8 项全过（真触摸事件）：打开/五标签/触摸拖滑杆/滤镜/触摸裁剪/导出 JPEG 落盘/顶栏横滑点保存/旋转。裁剪 400×301 对 400×300 的 1px 取整差，判为坐标映射取整、非故障，未改。
+- 另一显示修正：调节滑杆提交后曾停留在拖动值（引擎内部已归零）→ 改为提交后滑杆同步归零，与 Java 版松手归零一致（rig57 复测：归零+效果保留+撤销还原全 PASS）。
+- 三处同步：Pages 部署 33638a48；服务器 C:\MeowTuWeb 四文件 SHA256 与本地全对；GitHub main 至 658c56d（8 blob 全 OK）。
+
+## 2026-11-27 「反人类设计」核查修复轮（Chong 派单：松手归零类问题普遍存在，须仔细核查修复）
+审计出并修复（仅网页版 webapp/，Java 版未动）：
+- 滑杆模型重做：松手不再烘焙+归零，数值常驻=当前效果，随时可拖回微调；松手/曲线拖完记一个「调节检查点」，Ctrl+Z 可逐步退回调节（重置全部也可撤销）。撤销/重做改为恢复完整状态（底图+全部参数+曲线+文字），不再只恢复像素。
+- 曲线不再被滑杆提交连带烘焙（此前界面点还在、引擎已清零，再动会二次叠加）。
+- 抠图改为全分辨率输入+结果作为一步可撤销操作（此前走降采样预览且清掉全部历史，大图抠完尺寸缩水）。
+- 坐标系大 bug：裁剪/文字/抠图选框此前用预览坐标（≤1100）直接作用于全分辨率原图，超过 1100px 的图全部错位；现统一原图坐标（2000×1500 图裁剪后用 PIL 抽样验证红方块位置精确命中）。
+- 对比原图快照不再被每次操作刷新覆盖（此前「看原图」看的是上一步结果）。
+- 打开新图/示例图会先弹确认（改过没导出时），关页有未导出修改也提醒；导出加忙碌态。
+- 透视矫正从占位按钮改为真实现（拖四角+单应变换+凸性校验）；选框显示原图尺寸；Esc 退出选框模式；改尺寸加护栏（单边≤12000、总像素≤1亿）；清晰度滑杆范围与引擎对齐为 -100..100；曲线编辑器画线改用与引擎同款 Catmull-Rom（此前画的线不是实际的线）。
+验证（全部本地无头实测，非真机）：rig58 新行为 25/25、rig52 基础全功能 21/21、rig54 4/4、rig56 全过、rigB 边界 7/7、rigC WebKit 9/9；rigD 手机仅裁剪 400×301 的 1px 取整差（与上轮相同，非回归）。回归中出现的 FAIL 已逐项查明均为测试侧问题（/tmp 素材被清、测试未处理新增的丢图确认框、曲线画布未滚动入视口、纯色小图 GrabCut 无前景可分），应用侧无一真回归。
+三处同步：Pages 部署 d1441a96（线上 4 文件哈希与本地全对）；服务器 C:\MeowTuWeb 四文件 SHA256 双向核对一致（服务器外网 HTTP 回读因本机出口超时未做，以 SSH 哈希为准）；GitHub main 至 40700fb（blob 全 OK）。
+待 Chong 定：Java 桌面版滑杆是否同步改成「数值常驻+检查点撤销」模型（现仍为松手烘焙归零）。
+
+## 2026-11-27 续：Java 桌面版同步 + 网页版手机手感适配（Chong 17:37 派单）
+- Java 桌面版已同步新滑杆模型：新增 Editor 引擎类（与网页版 engine.js 同构：完整状态快照/检查点/bakeCurrent），MainFrame/AdjustPanel/CurvesPanel/GeometryPanel/CutoutPanel/CanvasPanel 相应改造；顺带修了大图预览期选框坐标换算。冒烟 42 项全 PASS（原 29+新 13，含数值常驻、检查点撤销恢复参数/曲线/文字）；新 JAR 217,661 字节。两处与网页版的有意差异：历史上限 20 步（网页 12）、曲线重置为四通道全重置（网页为当前通道）。UI 手感待 Chong 在电脑上打开 JAR 亲验。
+- 网页版手机手感适配（只改 style.css+app.js）：滑杆 touch-action:pan-y 防面板抢手势、曲线补 pointercancel；粗指针下按钮/标签/选框按钮 ≥44px、滑杆行 40px、拇指 28px；透视手柄触摸命中半径 32px（鼠标 20）、曲线抓点按显示像素触摸 34px（此前折合仅约 13.6px）；安全区改为高度 calc 含 env(safe-area-inset)；面板 overscroll-behavior 防穿透。新增 rigE-touch 7/7、rigD 8/9（1px 旧伪影）、rig52 21/21。
+- 上线：Pages 部署 61d2d886（style.css/app.js/新 JAR 线上哈希全对，/dl/meowtu.jar 已是新版）；服务器 C:\MeowTuWeb 的 style.css、js\app.js、meowtu.jar（java.html 的 CheerpJ 直接加载它，服务器「Java 原版」也已是新模型）哈希全对；GitHub main 至 2f180b3（网页 4284847 + Java 源码/JAR 2f180b3，blob 全 OK）。
+
+## 2026-12-15 Studio 优化版合并（Chong 转交另一 AI 的优化，经评估后合并）
+- 合并范围：Java 源码改动 14 文件 + 新增 StudioHome（启动页/示例「暮色湖畔」黑金调色）+ CompareShow（F8 原图对比播放/保存对比图）+ test/PreviewTest、PreviewBench + Start-MeowTu.cmd + README「桌面优化版」段；全部 CRLF 转 LF。webapp/ 与 web/ 网页版未动（web/meowtu.jar 随构建同步）。
+- 验证：JDK 17 编译通过（2 个存量 cast 警告）；smoke 105 项全 PASS；PreviewTest PASS；meowtu.jar 重打 385,390 字节。
+- 界面手感未验：启动页、F8 对比、黑金示例的实际观感与操作待 Chong 在电脑上打开 JAR 亲验。

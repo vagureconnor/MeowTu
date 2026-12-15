@@ -11,7 +11,7 @@ public class FlatTabbedPaneUI extends BasicTabbedPaneUI {
     @Override protected void installDefaults() {
         super.installDefaults();
         tabAreaInsets = new Insets(4, 6, 0, 6);
-        tabInsets = new Insets(6, 12, 7, 12);
+        tabInsets = new Insets(10, 4, 11, 4);
         selectedTabPadInsets = new Insets(0, 0, 0, 0);
         contentBorderInsets = new Insets(0, 0, 0, 0);
         tabRunOverlay = 0;
@@ -22,7 +22,7 @@ public class FlatTabbedPaneUI extends BasicTabbedPaneUI {
     }
 
     @Override protected int calculateTabWidth(int tabPlacement, int tabIndex, FontMetrics metrics) {
-        return super.calculateTabWidth(tabPlacement, tabIndex, metrics) + 6;
+        return super.calculateTabWidth(tabPlacement, tabIndex, metrics) + 2;
     }
 
     @Override protected void paintTabBackground(Graphics g, int tabPlacement, int tabIndex,

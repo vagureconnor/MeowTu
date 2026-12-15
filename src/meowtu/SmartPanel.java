@@ -183,9 +183,9 @@ public class SmartPanel extends JPanel {
     }
 
     /** 引擎状态变化后重建调色墙缩略图并回填强度。 */
-    public void refreshWall() {
+    public void refreshWall(BufferedImage flat) {
+        if (lutStrength.slider.getValueIsAdjusting()) return;
         wall.removeAll();
-        BufferedImage flat = editor.hasImage() ? editor.bakeCurrent() : null;
         if (flat != null) {
             BufferedImage small = Img.downscale(flat, 160);
             for (String[] preset : Lut.PRESETS) {
