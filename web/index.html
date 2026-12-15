@@ -19,36 +19,36 @@
     </div>
     <div class="top-actions">
       <button id="btnOpen" class="tbtn primary" title="打开图片或工程 (Ctrl+O)">
-        <svg viewBox="0 0 24 24"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h4l2 2.5h7A2.5 2.5 0 0 1 21 11v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M3 10.5h18"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg>
         <span>打开</span>
       </button>
-      <button id="btnSample" class="tbtn" title="打开真实摄影样片（Johannes Plenio / Pexels）">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 18.5 10 13l3.5 3.5L17 13l3.5 4"/></svg>
+      <button id="btnSample" class="tbtn" title="打开示例图（橘猫，Ludovic Delot / Pexels），可试抠图">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.8"/><path d="m5 19 5-5 3 3 3-3 3 3"/></svg>
         <span>示例图</span>
       </button>
       <button id="btnSampleMenu" class="tbtn icon-only" title="展示样片">
-        <svg viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></svg>
+        <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </button>
       <button id="btnUndo" class="tbtn icon-only" title="撤销 (Ctrl+Z)" disabled>
-        <svg viewBox="0 0 24 24"><path d="M8.5 6.5 5 10l3.5 3.5"/><path d="M5 10h9a5 5 0 0 1 0 10h-3.5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
       </button>
       <button id="btnRedo" class="tbtn icon-only" title="重做 (Ctrl+Shift+Z)" disabled>
-        <svg viewBox="0 0 24 24"><path d="m15.5 6.5 3.5 3.5-3.5 3.5"/><path d="M19 10h-9a5 5 0 0 0 0 10h3.5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>
       </button>
       <button id="btnCompare" class="tbtn" title="按住查看原图，松开恢复">
-        <svg viewBox="0 0 24 24"><path d="M12 3.5v17"/><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M7 15.5 10 12l2 2v-8.5"/></svg>
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/><path d="M7 15l2.5-2.5L12 15"/></svg>
         <span>对比</span>
       </button>
       <button id="btnCompareSlider" class="tbtn" title="对比滑杆：拖动分界线，左看原图、右看效果">
-        <svg viewBox="0 0 24 24"><path d="M12 3.5v17"/><path d="m8.5 9.5-3 2.5 3 2.5M15.5 9.5l3 2.5-3 2.5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="m8 8-4 4 4 4M16 8l4 4-4 4"/></svg>
         <span>滑杆</span>
       </button>
       <button id="btnSave" class="tbtn" title="按上次格式快速导出 (Ctrl+S)">
-        <svg viewBox="0 0 24 24"><path d="M5 3.5h11.5L20.5 7.5v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19.5v-15A1.5 1.5 0 0 1 5 3.5z"/><path d="M8 3.5V9h8V3.5"/><rect x="7.5" y="13.5" width="9" height="7"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M5 3h11l5 5v13H5z"/><path d="M8 3v5h8V3"/><rect x="8" y="14" width="8" height="7"/></svg>
         <span>保存</span>
       </button>
       <button id="btnSaveProject" class="tbtn" title="保存完整图层工程（.meowtu），之后可重新打开继续编辑">
-        <svg viewBox="0 0 24 24"><path d="m12 3.5 9 5-9 5-9-5z"/><path d="m3.8 13.2 8.2 4.6 8.2-4.6"/><path d="m3.8 17.2 8.2 4.6 8.2-4.6"/></svg>
+        <svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>
         <span>保存工程</span>
       </button>
     </div>
@@ -60,23 +60,23 @@
     <!-- 工具栏：桌面竖排 / 手机横排 -->
     <nav id="toolrail" aria-label="工具">
       <button class="tool active" data-tool="browse" title="浏览/平移">
-        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="m12 3-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
         <span>浏览</span>
       </button>
       <button class="tool" data-tool="crop" title="裁剪：到几何页进入裁剪模式">
-        <svg viewBox="0 0 24 24"><path d="M6.5 2.5v14A2 2 0 0 0 8.5 18.5h13"/><path d="M2.5 6.5h14A2 2 0 0 1 18.5 8.5v13"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
         <span>裁剪</span>
       </button>
       <button class="tool" data-tool="text" title="文字：添加后拖动定位">
-        <svg viewBox="0 0 24 24"><path d="M5 5.5V4h14v1.5"/><path d="M12 4v16"/><path d="M9 20h6"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M4 6V4h16v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg>
         <span>文字</span>
       </button>
       <button class="tool" data-tool="cutout" title="抠图：框选主体后执行">
-        <svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.4"/><circle cx="6" cy="17" r="2.4"/><path d="M8.1 8.9 20 19M8.1 15.1 20 5"/></svg>
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8 20 19M8.5 16 20 5"/></svg>
         <span>抠图</span>
       </button>
       <button class="tool" data-tool="perspective" title="透视矫正：拖动四个角把拍歪的画面拉直">
-        <svg viewBox="0 0 24 24"><path d="M5.5 4.5h13l2 15h-17z"/><path d="M12 4.5 11 19.5M5.8 12h12.4"/></svg>
+        <svg viewBox="0 0 24 24"><path d="M6 4h12l2 16H4z"/><path d="M12 4v16M5 12h14"/></svg>
         <span>透视</span>
       </button>
     </nav>
@@ -90,13 +90,13 @@
         <canvas id="compareCanvas"></canvas>
         <div id="compareBar" hidden>
           <div class="cb-line"></div>
-          <div class="cb-handle"><svg viewBox="0 0 24 24"><path d="m8.5 7-4 5 4 5M15.5 7l4 5-4 5"/></svg></div>
+          <div class="cb-handle"><svg viewBox="0 0 24 24"><path d="m9 7-5 5 5 5M15 7l5 5-5 5"/></svg></div>
         </div>
       </div>
 
       <!-- 无图时的投放区 -->
       <div id="dropzone">
-        <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 18.5 10 13l3.5 3.5L17 13l3.5 4"/><path d="M12 2v3M10.2 3.8 12 2l1.8 1.8"/></svg>
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.8"/><path d="m5 19 5-5 3 3 3-3 3 3"/></svg>
         <p class="dz-title">把图片拖到这里</p>
         <p class="dz-sub">或点「打开」选文件，也可以 Ctrl/Cmd+V 直接粘贴截图；点「示例图」看真实摄影样片</p>
       </div>
@@ -106,10 +106,10 @@
         <span id="selHint">拖出选框</span>
         <span id="selInfo"></span>
         <button id="selCancel" class="mini-btn">
-          <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></svg>取消
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>取消
         </button>
         <button id="selOk" class="mini-btn ok">
-          <svg viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></svg>确认
+          <svg viewBox="0 0 24 24"><path d="m4 12.5 5 5L20 6.5"/></svg>确认
         </button>
       </div>
 
@@ -179,16 +179,16 @@
           <div class="group-title">旋转 / 翻转</div>
           <div class="btn-grid">
             <button id="btnRotL" class="cell-btn">
-              <svg viewBox="0 0 24 24"><path d="M4.5 9.5A8.5 8.5 0 1 1 3.5 14"/><path d="M4 4.5v5h5"/></svg>左转
+              <svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1-1 6"/><path d="M3 4v6h6"/></svg>左转
             </button>
             <button id="btnRotR" class="cell-btn">
-              <svg viewBox="0 0 24 24"><path d="M19.5 9.5A8.5 8.5 0 1 0 20.5 14"/><path d="M20 4.5v5h-5"/></svg>右转
+              <svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 1 6"/><path d="M21 4v6h-6"/></svg>右转
             </button>
             <button id="btnFlipH" class="cell-btn">
-              <svg viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2.5 3"/><path d="M8.5 8 4.5 12l4 4zM15.5 8l4 4-4 4z"/></svg>水平翻转
+              <svg viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="3 3"/><path d="M9 7 4 12l5 5zM15 7l5 5-5 5z"/></svg>水平翻转
             </button>
             <button id="btnFlipV" class="cell-btn">
-              <svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2.5 3"/><path d="M8 8.5 12 4.5l4 4zM8 15.5l4 4 4-4z"/></svg>垂直翻转
+              <svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="3 3"/><path d="M7 9l5-5 5 5zM7 15l5 5 5-5z"/></svg>垂直翻转
             </button>
           </div>
           <div class="group-title">尺寸</div>
@@ -377,7 +377,7 @@
         </label>
         <label id="qualityRow">质量 <input id="inQuality" type="range" min="10" max="100" value="92"><span id="qualityVal">92</span></label>
         <button id="btnExport" class="tbtn primary">
-          <svg viewBox="0 0 24 24"><path d="M12 3.5v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4 17.5v2a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19.5v-2"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>
           <span>导出下载</span>
         </button>
         <button id="btnExportDlg" class="tbtn">

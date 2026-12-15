@@ -1,8 +1,8 @@
 // MTSamples — 内置展示样片：真实摄影作品，图片文件随站内嵌（assets/），不外链。
-// 照片：Johannes Plenio / Pexels（湖畔落日），原图缩至 1920px 宽后内嵌，署名见 assets/SAMPLE-CREDIT.txt。
+// 照片：Ludovic Delot / Pexels photo 15116820（橘猫），1400px 宽内嵌，署名见 assets/SAMPLE-CREDIT.txt。
 (function (g) {
   'use strict';
-  var SRC = 'assets/sample-sunset.jpg';
+  var SRC = 'assets/sample-cat.jpg';
   var cache = null, pending = null;
   function load() {
     if (cache) return Promise.resolve(cache);
@@ -22,7 +22,7 @@
     return pending;
   }
   g.MTSamples = {
-    list: [{ id: 'sunset', name: '湖畔落日', credit: '照片：Johannes Plenio / Pexels' }],
+    list: [{ id: 'cat', name: '橘猫', credit: '照片：Ludovic Delot / Pexels' }],
     src: SRC,
     load: load,
     make: function () { return cache; }

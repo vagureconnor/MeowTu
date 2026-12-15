@@ -571,3 +571,78 @@ input,select,textarea{font-size:16px}
   #panel{flex:0 0 min(42vw,320px);max-width:320px}
   #stage{flex:1 1 auto}
 }
+
+/* ===== 手机端重做（2026-12-16 真机反馈：几乎没法操作）=====
+   形态：顶栏只留常用、画布优先、底部抽屉面板、导出一行、状态栏隐藏 */
+@media (max-width:760px){
+  :root{--topbar-h:52px}
+  #statusbar{display:none}
+  /* 顶栏：一屏装下，不横滚找按钮 */
+  #topbar{padding:0 8px;gap:6px}
+  .top-actions{overflow:visible;flex:1 1 auto;justify-content:flex-start}
+  .top-actions.can-scroll{-webkit-mask-image:none;mask-image:none}
+  #topbar:has(.top-actions.can-scroll)::after{display:none}
+  #btnSampleMenu,#btnCompareSlider,#btnSave,#btnSaveProject{display:none}
+  .tbtn{min-height:44px;padding:0 10px;font-size:14px;border-radius:10px}
+  .tbtn.icon-only{width:44px}
+  #btnOpen{flex:0 0 auto}
+  #btnSample{flex:0 0 auto}
+  #btnCompare{margin-left:auto}
+  /* 工具栏：5 个等分，一屏全见 */
+  #toolrail{overflow:visible;padding:5px 6px;gap:4px}
+  .tool{flex:1 1 0;min-height:46px;padding:4px 0;flex-direction:column;gap:2px;font-size:12px;border-radius:10px}
+  .tool svg{width:22px;height:22px}
+  /* 画布优先 */
+  #stage{padding:8px}
+  /* 底部抽屉面板 */
+  #panel{flex:0 0 47dvh;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.45)}
+  #panelToggle{min-height:44px;font-size:13px;border-radius:16px 16px 0 0}
+  #panel.collapsed{flex:0 0 auto}
+  .tabs{padding:0 4px}
+  .tab{min-width:58px;min-height:46px;padding:8px 4px;font-size:15px}
+  .page{padding:12px 14px 16px}
+  /* 滑杆：一行标签+数值，拖动区 44px */
+  .slider-row{margin-bottom:6px}
+  .slider-row label{font-size:14.5px}
+  .slider-row input[type="range"]{height:44px}
+  .slider-row input[type="range"]::-webkit-slider-thumb{width:28px;height:28px;margin-top:-11.5px}
+  /* 导出：一行（格式+导出下载），质量去导出对话框调 */
+  #exportBox{flex-wrap:nowrap;padding:8px 10px calc(8px + env(safe-area-inset-bottom));gap:8px}
+  #qualityRow,#btnExportDlg,#quickEst{display:none}
+  #exportBox label{flex:0 0 auto}
+  #exportBox select{min-height:44px;font-size:15px}
+  #btnExport{flex:1 1 auto;min-height:46px;font-size:15px}
+  /* 滤镜格子更密，一屏多看几行 */
+  .filter-grid{grid-template-columns:repeat(4,1fr);gap:8px}
+  .filter-btn{min-height:48px;font-size:13px;padding:6px 2px}
+  .btn-grid{gap:8px}
+  .cell-btn{min-height:48px;font-size:14px}
+  .block-btn{min-height:48px;font-size:15px}
+  /* 一句话修图：输入框和执行按钮同屏 */
+  #nlInput{min-height:52px;font-size:16px}
+  .page[data-page="smart"] .desc{font-size:13px;line-height:1.5}
+  /* 对话框改底部升起 */
+  #confirmDlg,#filterDlg,#styleDlg,#exportDlg{align-items:flex-end;padding:0}
+  .cf-card{max-width:none;width:100%;border-radius:18px 18px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:82dvh;overflow-y:auto}
+  .cf-btns .mini-btn{min-height:48px;flex:1 1 auto;justify-content:center;font-size:15px}
+  /* 选框确认条贴画布底部、按钮够大 */
+  #selBar{bottom:10px}
+  /* 投放区文案适配手机 */
+  #dropzone .dz-sub{font-size:14px;line-height:1.6;max-width:300px}
+  /* 曲线画布别占满 */
+  #curveCanvas{max-height:220px;object-fit:contain}
+  .check-row{min-height:44px}
+  .field input{min-height:46px}
+}
+
+@media (max-width:760px){
+  #qualityRow,#btnExportDlg,#quickEst{display:none !important}
+  html,body{overflow-x:hidden;max-width:100vw}
+  #app{width:100vw;overflow:hidden}
+}
+@media (max-width:760px){
+  #main{min-height:0}
+  #stage{min-height:0;overflow:hidden;flex:1 1 auto}
+  #panel{flex:0 0 47dvh;min-height:0}
+  #canvasWrap{max-height:100%}
+}
