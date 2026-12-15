@@ -10,15 +10,19 @@ import java.awt.image.BufferedImage;
 final class CompareShow extends JPanel {
     private static final long serialVersionUID = 1L;
     private final BufferedImage before, after;
+    private final String note;
     private final JButton play = new JButton("暂停");
     private final Timer timer = new Timer(25, e -> advance());
     private double phase = Math.PI / 2;
     private long last;
     private final Rectangle bounds = new Rectangle();
 
-    CompareShow(BufferedImage before, BufferedImage after) {
+    CompareShow(BufferedImage before, BufferedImage after) { this(before, after, null); }
+
+    CompareShow(BufferedImage before, BufferedImage after, String note) {
         this.before = before;
         this.after = after;
+        this.note = note;
         setBackground(FlatTheme.CANVAS);
         MouseAdapter mouse = new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) { mouseDragged(e); }
@@ -42,7 +46,7 @@ final class CompareShow extends JPanel {
         play.addActionListener(e -> toggle());
         JButton close = new JButton("退出  Esc");
         close.addActionListener(e -> dialog.dispose());
-        bar.add(new JLabel("原图    /    编辑后"));
+        bar.add(new JLabel(note == null ? "原图    /    编辑后" : note));
         bar.add(play);
         JButton save = new JButton("保存对比图");
         save.addActionListener(e -> export());
@@ -66,19 +70,22 @@ final class CompareShow extends JPanel {
 
     /** 保存两幅完整预览，独立于当前分割线的位置。 */
     BufferedImage comparisonSheet() {
-        int w = before.getWidth(), h = before.getHeight();
-        BufferedImage out = new BufferedImage(2*w + 48, h + 72, BufferedImage.TYPE_INT_RGB);
+        int h = Math.max(before.getHeight(), after.getHeight());
+        int bw = (int) Math.round(before.getWidth() * (double) h / before.getHeight());
+        int aw = (int) Math.round(after.getWidth() * (double) h / after.getHeight());
+        BufferedImage out = new BufferedImage(bw + aw + 48, h + 72, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
         g.setColor(FlatTheme.CANVAS);
         g.fillRect(0, 0, out.getWidth(), out.getHeight());
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setFont(getFont().deriveFont(Font.BOLD, (float)Math.max(1, Math.min(20, w/4))));
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setFont(getFont().deriveFont(Font.BOLD, (float)Math.max(1, Math.min(20, bw/4))));
         g.setColor(FlatTheme.TEXT_DIM);
         g.drawString("原图", 16, 36);
         g.setColor(FlatTheme.ACCENT);
-        g.drawString("编辑后", w+32, 36);
-        g.drawImage(before,16,56,null);
-        g.drawImage(after,w+32,56,null);
+        g.drawString("编辑后", bw+32, 36);
+        g.drawImage(before,16,56,bw,h,null);
+        g.drawImage(after,bw+32,56,aw,h,null);
         g.dispose();
         return out;
     }
@@ -88,7 +95,7 @@ final class CompareShow extends JPanel {
         if (resume) toggle();
         try {
             JFileChooser chooser = new JFileChooser();
-            chooser.setDialogTitle("保存并排对比图（预览分辨率）");
+            chooser.setDialogTitle("保存并排对比图");
             chooser.setSelectedFile(new java.io.File("喵图对比.png"));
             if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
             java.io.File file = chooser.getSelectedFile();
@@ -120,18 +127,21 @@ final class CompareShow extends JPanel {
         super.paintComponent(graphics);
         Graphics2D g = (Graphics2D) graphics.create();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        double scale = Math.min((getWidth()-32.0)/after.getWidth(), (getHeight()-32.0)/after.getHeight());
-        int w = Math.max(1,(int)(after.getWidth()*scale)), h = Math.max(1,(int)(after.getHeight()*scale));
+        // 两图各自等比适配同一画框（尺寸不同时也不失效、不拉伸变形）
+        double scale = Math.min((getWidth()-32.0)/Math.max(before.getWidth(), after.getWidth()),
+                (getHeight()-32.0)/Math.max(before.getHeight(), after.getHeight()));
+        int w = Math.max(1,(int)(Math.max(before.getWidth(), after.getWidth())*scale));
+        int h = Math.max(1,(int)(Math.max(before.getHeight(), after.getHeight())*scale));
         int x = (getWidth()-w)/2, y = (getHeight()-h)/2;
         bounds.setBounds(x,y,w,h);
         int split = x + (int)Math.round(w * (.5 + .5*Math.cos(phase)));
         Graphics2D left = (Graphics2D) g.create();
         left.clipRect(x,y,split-x,h);
-        left.drawImage(before,x,y,w,h,null);
+        drawContain(left, before, x, y, w, h);
         left.dispose();
         Graphics2D right = (Graphics2D) g.create();
         right.clipRect(split,y,x+w-split,h);
-        right.drawImage(after,x,y,w,h,null);
+        drawContain(right, after, x, y, w, h);
         right.dispose();
         g.setColor(Color.WHITE);
         g.fillRect(split-1,y,2,h);
@@ -145,6 +155,13 @@ final class CompareShow extends JPanel {
         if (split-x > 90) tag(g,"原图",x+14,y+14);
         if (x+w-split > 90) tag(g,"编辑后",x+w-84,y+14);
         g.dispose();
+    }
+
+    private static void drawContain(Graphics2D g, BufferedImage img, int x, int y, int w, int h) {
+        double sc = Math.min((double) w / img.getWidth(), (double) h / img.getHeight());
+        int dw = Math.max(1, (int) Math.round(img.getWidth() * sc));
+        int dh = Math.max(1, (int) Math.round(img.getHeight() * sc));
+        g.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, null);
     }
 
     private void tag(Graphics2D g,String text,int x,int y) {

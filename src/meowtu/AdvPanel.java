@@ -198,15 +198,16 @@ public class AdvPanel extends JPanel {
 
     private void smartOptimize() {
         if (!editor.hasImage()) { frame.setStatus("先打开一张图片"); return; }
-        java.awt.image.BufferedImage cur = editor.bakeCurrent();
-        if (cur == null) return;
-        double[] d = AdvAdjust.smartOptimize(cur);
-        meowtu.core.AdjustParams p = editor.params();
-        p.exposure += d[0]; p.contrast += d[2]; p.temperature += d[3]; p.saturation += d[5];
-        p.highlights += d[7]; p.shadows += d[8];
-        frame.refreshView();
-        frame.checkpoint();
-        frame.setStatus("已智能一键优化（可撤销）");
+        java.awt.image.BufferedImage base = editor.bakeWithoutActiveAdjustments();
+        if (base == null) return;
+        boolean changed = AdvAdjust.applySmartOptimize(editor.params(), base);
+        if (!changed) {
+            frame.setStatus("已经接近最佳状态，不再重复叠加优化");
+            return;
+        }
+        frame.afterLayerChange();
+        frame.checkpoint("智能优化");
+        frame.setStatus("已智能一键优化（可撤销，再点不会无限叠加）");
     }
 
     /** 引擎状态变化（切换图层/撤销/打开工程）后回填面板。 */

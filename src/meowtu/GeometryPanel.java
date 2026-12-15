@@ -29,15 +29,27 @@ public class GeometryPanel extends JPanel {
         body.add(FlatWidgets.section("旋转与翻转"));
         JPanel rotRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         rotRow.setOpaque(false);
-        rotRow.add(btn("左旋 90°", () -> applyAll(img -> Geometry.rotate90(img, false), "左旋90°")));
-        rotRow.add(btn("右旋 90°", () -> applyAll(img -> Geometry.rotate90(img, true), "右旋90°")));
-        rotRow.add(btn("水平翻转", () -> applyAll(Geometry::flipH, "水平翻转")));
-        rotRow.add(btn("垂直翻转", () -> applyAll(Geometry::flipV, "垂直翻转")));
+        rotRow.add(btn("左旋 90°", () -> applyAll(img -> Geometry.rotate90(img, false), "左旋90°",
+                (old, t) -> new Point2D.Double(t.y, old.width - t.x))));
+        rotRow.add(btn("右旋 90°", () -> applyAll(img -> Geometry.rotate90(img, true), "右旋90°",
+                (old, t) -> new Point2D.Double(old.height - t.y, t.x))));
+        rotRow.add(btn("水平翻转", () -> applyAll(Geometry::flipH, "水平翻转",
+                (old, t) -> new Point2D.Double(old.width - t.x, t.y))));
+        rotRow.add(btn("垂直翻转", () -> applyAll(Geometry::flipV, "垂直翻转",
+                (old, t) -> new Point2D.Double(t.x, old.height - t.y))));
         body.add(rotRow);
         angleRow = new FlatWidgets.SliderRow("角度", -180, 180, 0, 1);
         body.add(angleRow);
         body.add(leftRow(btn("应用任意角度旋转", () -> {
-            if (angleRow.value() != 0) applyAll(img -> Geometry.rotate(img, angleRow.value()), "旋转");
+            double deg = angleRow.value();
+            if (deg != 0) applyAll(img -> Geometry.rotate(img, deg), "旋转", (old, t) -> {
+                double rad = Math.toRadians(deg), cos = Math.cos(rad), sin = Math.sin(rad);
+                int w2 = (int) Math.ceil(Math.abs(old.width * cos) + Math.abs(old.height * sin) - 1e-9);
+                int h2 = (int) Math.ceil(Math.abs(old.width * sin) + Math.abs(old.height * cos) - 1e-9);
+                double cx = (old.width - 1) / 2.0, cy = (old.height - 1) / 2.0;
+                double x = t.x - cx, y = t.y - cy;
+                return new Point2D.Double((w2 - 1) / 2.0 + x * cos - y * sin, (h2 - 1) / 2.0 + x * sin + y * cos);
+            });
         })));
 
         body.add(FlatWidgets.section("裁剪"));
@@ -57,7 +69,8 @@ public class GeometryPanel extends JPanel {
         cropBtns.add(btn("应用裁剪", () -> {
             Rectangle r = frame.canvas().getCropRect();
             if (r == null) { frame.setStatus("还没有裁剪框：先在画布上拖出选框"); return; }
-            applyAll(img -> Geometry.crop(img, r), "裁剪");
+            applyAll(img -> Geometry.crop(img, r), "裁剪",
+                    (old, t) -> new Point2D.Double(t.x - r.x, t.y - r.y));
             frame.canvas().clearCrop();
         }));
         cropBtns.add(btn("取消选框", () -> frame.canvas().clearCrop()));
@@ -76,7 +89,8 @@ public class GeometryPanel extends JPanel {
             if (pts.size() != 4) { frame.setStatus("透视点不足 4 个（当前 " + pts.size() + " 个）"); return; }
             Point2D[] quad = new Point2D[4];
             for (int i = 0; i < 4; i++) quad[i] = new Point2D.Double(pts.get(i).x, pts.get(i).y);
-            applyAll(img -> Geometry.perspective(img, quad), "透视矫正");
+            applyAll(img -> Geometry.perspective(img, quad), "透视矫正",
+                    (old, t) -> Geometry.perspectivePoint(quad, new Point2D.Double(t.x, t.y), old.width, old.height));
             frame.canvas().clearPerspective();
         }));
         perspRow.add(btn("清除点", () -> frame.canvas().clearPerspective()));
@@ -134,8 +148,13 @@ public class GeometryPanel extends JPanel {
     /** 几何操作逐层施加（全部像素层 + 蒙版同步变换，图层结构与各层状态保留），一步可撤销；
      *  尺寸变化后重算适配显示（fitDisplay 口径：按显示区算缩放，不溢出不变形）。 */
     private void applyAll(java.util.function.Function<BufferedImage, BufferedImage> fn, String label) {
-        frame.editor().transformAllLayers(fn);
+        applyAll(fn, label, null);
+    }
+
+    private void applyAll(java.util.function.Function<BufferedImage, BufferedImage> fn, String label,
+                          java.util.function.BiFunction<Dimension, TextObject, Point2D> textFn) {
+        frame.editor().transformAllLayers(fn, label, textFn);
         frame.afterTransform();
-        frame.setStatus(label + " 已应用（全部图层）");
+        frame.setStatus(label + " 已应用（全部图层，文字位置同步）");
     }
 }

@@ -16,14 +16,20 @@ import java.util.List;
  */
 public class CanvasPanel extends JPanel {
     private static final long serialVersionUID = 1L;
-    public enum Tool { BROWSE, CROP, TEXT, CUTOUT_RECT, CUTOUT_FG, CUTOUT_BG, PERSPECTIVE }
+    public enum Tool { BROWSE, CROP, TEXT, CUTOUT_RECT, CUTOUT_FG, CUTOUT_BG, PERSPECTIVE,
+            BRUSH, ERASER, SHAPE, SELECT, TRANSFORM, MASK_PAINT }
     public enum Compare { OFF, SPLIT, SLIDE, HOLD }
 
     public interface Listener {
         void onInteractionEnd();
         void onZoomChanged();
         void onPerspectivePointsChanged();
+        /** 绘画类工具一笔完成（画笔/橡皮/形状/蒙版/变换拖动），由主窗口落到活动层。 */
+        default void onPaintAction(PaintAction action) {}
     }
+
+    /** 一次绘画动作：kind=brush/eraser/shape/mask/transform。 */
+    public record PaintAction(String kind, java.util.List<Point> points, Rectangle rect, int dx, int dy) {}
 
     private BufferedImage image;        // 当前显示图（可为预览图）
     private BufferedImage original;     // 对比用原图
@@ -49,6 +55,17 @@ public class CanvasPanel extends JPanel {
     private List<Point> currentStroke;
     private TextObject dragText;
     private double textOffX, textOffY;
+    // 绘画工具设置（由绘画面板写入）
+    public Color paintColor = new Color(0xFF3B30);
+    public int brushSize = 24;
+    public String shapeKind = "rect";
+    public boolean shapeFill = true;
+    public boolean maskWhite = false;
+    private Rectangle selectionRect;
+    private List<Point> paintStroke;
+    private Rectangle shapeDrag;
+    private Point transformStart;
+    private int transformDx, transformDy;
     private double slidePos = 0.5;      // 滑块对比位置（0..1 相对图像宽）
     private boolean draggingSlide;
     private Listener listener;
@@ -86,6 +103,8 @@ public class CanvasPanel extends JPanel {
     }
     public Tool getTool() { return tool; }
     public void setTextObjects(List<TextObject> list) { this.textObjects = list; repaint(); }
+    public Rectangle getSelectionRect() { return selectionRect; }
+    public void clearSelection() { selectionRect = null; repaint(); }
     public Rectangle getCropRect() { return cropRect; }
     public void setCropAspect(double a) { this.cropAspect = a; }
     public void clearCrop() { cropRect = null; dragRect = null; repaint(); }
@@ -169,6 +188,15 @@ public class CanvasPanel extends JPanel {
                     if (listener != null) listener.onPerspectivePointsChanged();
                 }
             }
+            case BRUSH, ERASER, MASK_PAINT -> {
+                paintStroke = new ArrayList<>();
+                paintStroke.add(new Point(clampi(ip.getX(), coordWidth()), clampi(ip.getY(), coordHeight())));
+            }
+            case SHAPE, SELECT -> shapeDrag = new Rectangle(clampi(ip.getX(), coordWidth()), clampi(ip.getY(), coordHeight()), 0, 0);
+            case TRANSFORM -> {
+                transformStart = new Point(clampi(ip.getX(), coordWidth()), clampi(ip.getY(), coordHeight()));
+                transformDx = 0; transformDy = 0;
+            }
             case TEXT -> {
                 Graphics2D g = (Graphics2D) getGraphics();
                 for (int i = textObjects.size() - 1; i >= 0; i--) {
@@ -216,6 +244,24 @@ public class CanvasPanel extends JPanel {
             case TEXT -> {
                 if (dragText != null) { dragText.x = ip.getX() - textOffX; dragText.y = ip.getY() - textOffY; }
             }
+            case BRUSH, ERASER, MASK_PAINT -> {
+                if (paintStroke != null) paintStroke.add(new Point(clampi(ip.getX(), coordWidth()), clampi(ip.getY(), coordHeight())));
+            }
+            case SHAPE, SELECT -> {
+                if (shapeDrag != null) {
+                    int x0 = shapeDrag.x, y0 = shapeDrag.y;
+                    // 用锚点重算：shapeDrag 存的是当前矩形，锚点取 dragStart 换算
+                    Point2D a0 = toImage(dragStart);
+                    shapeDrag = rectFrom(clampi(a0.getX(), coordWidth()), clampi(a0.getY(), coordHeight()),
+                            clampi(ip.getX(), coordWidth()), clampi(ip.getY(), coordHeight()));
+                }
+            }
+            case TRANSFORM -> {
+                if (transformStart != null) {
+                    transformDx = clampi(ip.getX(), coordWidth()) - transformStart.x;
+                    transformDy = clampi(ip.getY(), coordHeight()) - transformStart.y;
+                }
+            }
             default -> { }
         }
         repaint();
@@ -223,6 +269,23 @@ public class CanvasPanel extends JPanel {
 
     private void onRelease(MouseEvent e) {
         if (holdingOriginal) { holdingOriginal = false; repaint(); }
+        if (paintStroke != null && !paintStroke.isEmpty()) {
+            String kind = switch (tool) { case BRUSH -> "brush"; case ERASER -> "eraser"; default -> "mask"; };
+            if (listener != null) listener.onPaintAction(new PaintAction(kind, new ArrayList<>(paintStroke), null, 0, 0));
+            paintStroke = null;
+        }
+        if (shapeDrag != null) {
+            if (tool == Tool.SELECT) {
+                if (shapeDrag.width >= 2 && shapeDrag.height >= 2) selectionRect = shapeDrag;
+            } else if (tool == Tool.SHAPE && shapeDrag.width >= 1 && shapeDrag.height >= 1) {
+                if (listener != null) listener.onPaintAction(new PaintAction("shape", null, new Rectangle(shapeDrag), 0, 0));
+            }
+            shapeDrag = null;
+        }
+        if (tool == Tool.TRANSFORM && transformStart != null && (transformDx != 0 || transformDy != 0)) {
+            if (listener != null) listener.onPaintAction(new PaintAction("transform", null, null, transformDx, transformDy));
+        }
+        transformStart = null; transformDx = 0; transformDy = 0;
         if (dragRect != null) {
             if (dragRect.width >= 4 && dragRect.height >= 4) {
                 if (tool == Tool.CROP) cropRect = dragRect;
@@ -292,22 +355,30 @@ public class CanvasPanel extends JPanel {
         BufferedImage orig = original;
         int cw = coordWidth(), chh = coordHeight();
         boolean origFits = orig != null && orig.getWidth() == cw && orig.getHeight() == chh;
-        boolean useOrig = holdingOriginal && compare == Compare.HOLD && origFits;
+        boolean useOrig = holdingOriginal && compare == Compare.HOLD && orig != null;
+        String origTag = origFits ? "原图" : "原图（尺寸不同，已缩放适配）";
         if (useOrig) {
-            g.drawImage(orig, ix, iy, iw, ih, null);
-        } else if (compare == Compare.SPLIT && origFits) {
+            drawContain(g, orig, ix, iy, iw, ih);
+            tag(g, origTag, ix + 6, iy + 6);
+        } else if (compare == Compare.SPLIT && orig != null) {
             int half = iw / 2;
-            g.drawImage(orig, ix, iy, ix + half, iy + ih, 0, 0, orig.getWidth() / 2, orig.getHeight(), null);
-            g.drawImage(cur, ix + half, iy, ix + iw, iy + ih, cur.getWidth() / 2, 0, cur.getWidth(), cur.getHeight(), null);
+            Graphics2D left = (Graphics2D) g.create();
+            left.clipRect(ix, iy, half, ih);
+            drawContain(left, orig, ix, iy, iw, ih);
+            left.dispose();
+            Graphics2D right = (Graphics2D) g.create();
+            right.clipRect(ix + half, iy, iw - half, ih);
+            right.drawImage(cur, ix, iy, iw, ih, null);
+            right.dispose();
             g.setColor(FlatTheme.ACCENT);
             g.fillRect(ix + half - 1, iy, 2, ih);
-            tag(g, "原图", ix + 6, iy + 6);
+            tag(g, origTag, ix + 6, iy + 6);
             tag(g, "当前", ix + iw - 6 - 28, iy + 6);
-        } else if (compare == Compare.SLIDE && origFits) {
+        } else if (compare == Compare.SLIDE && orig != null) {
             int sx = slideScreenX();
             Graphics2D left = (Graphics2D) g.create();
             left.clipRect(ix, iy, sx - ix, ih);
-            left.drawImage(orig, ix, iy, iw, ih, null);
+            drawContain(left, orig, ix, iy, iw, ih);
             left.dispose();
             Graphics2D right = (Graphics2D) g.create();
             right.clipRect(sx, iy, ix + iw - sx, ih);
@@ -318,7 +389,7 @@ public class CanvasPanel extends JPanel {
             g.fillOval(sx - 9, iy + ih / 2 - 9, 18, 18);
             g.setColor(Color.WHITE);
             g.drawString("◂▸", sx - 8, iy + ih / 2 + 4);
-            tag(g, "原图", ix + 6, iy + 6);
+            tag(g, origTag, ix + 6, iy + 6);
         } else {
             g.drawImage(cur, ix, iy, iw, ih, null);
         }
@@ -326,7 +397,7 @@ public class CanvasPanel extends JPanel {
         // 文字对象
         if (overlayImage == null && !useOrig) {
             Graphics2D tg = (Graphics2D) g.create();
-            int start = !origFits ? ix : switch (compare) {
+            int start = orig == null ? ix : switch (compare) {
                 case SLIDE -> slideScreenX();
                 case SPLIT -> ix + iw / 2;
                 default -> ix;
@@ -359,10 +430,38 @@ public class CanvasPanel extends JPanel {
                 g.drawLine(prev.x, prev.y, sp.x, sp.y);
             }
         }
+        // 选区与绘画预览
+        if (selectionRect != null) drawSelection(g, selectionRect, new Color(0xFFD43B), "选区");
+        if (shapeDrag != null && (tool == Tool.SHAPE || tool == Tool.SELECT))
+            drawSelection(g, shapeDrag, tool == Tool.SELECT ? new Color(0xFFD43B) : paintColor, null);
+        if (paintStroke != null && paintStroke.size() > 1) {
+            g.setColor(tool == Tool.MASK_PAINT ? (maskWhite ? Color.WHITE : Color.BLACK)
+                    : tool == Tool.ERASER ? new Color(255, 255, 255, 180) : paintColor);
+            g.setStroke(new BasicStroke(Math.max(1f, (float) (brushSize * s)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            for (int i = 1; i < paintStroke.size(); i++) {
+                Point a = toScreen(paintStroke.get(i - 1).x, paintStroke.get(i - 1).y);
+                Point b = toScreen(paintStroke.get(i).x, paintStroke.get(i).y);
+                g.drawLine(a.x, a.y, b.x, b.y);
+            }
+        }
+        if (tool == Tool.TRANSFORM && transformStart != null && (transformDx != 0 || transformDy != 0)) {
+            Point a = toScreen(transformDx, transformDy), b = toScreen(coordWidth() + transformDx, coordHeight() + transformDy);
+            g.setColor(FlatTheme.ACCENT);
+            g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10, new float[]{6, 4}, 0));
+            g.drawRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        }
         // 边框
         g.setStroke(new BasicStroke(1f));
         g.setColor(FlatTheme.BORDER);
         g.drawRect(ix, iy, iw, ih);
+    }
+
+    /** 把图等比适配进矩形居中绘制（原图与当前尺寸不同时对比不静默失效）。 */
+    private static void drawContain(Graphics2D g, BufferedImage img, int x, int y, int w, int h) {
+        double sc = Math.min((double) w / img.getWidth(), (double) h / img.getHeight());
+        int dw = Math.max(1, (int) Math.round(img.getWidth() * sc));
+        int dh = Math.max(1, (int) Math.round(img.getHeight() * sc));
+        g.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh, null);
     }
 
     private void tag(Graphics2D g, String text, int x, int y) {

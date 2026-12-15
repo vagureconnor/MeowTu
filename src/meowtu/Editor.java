@@ -105,8 +105,10 @@ public class Editor {
         final List<Layer> layers;
         final int activeIdx;
         final List<TextObject> texts;
-        State(List<Layer> layers, int activeIdx, List<TextObject> texts) {
+        final String label; // 到达这一状态的操作名（历史面板显示）
+        State(List<Layer> layers, int activeIdx, List<TextObject> texts, String label) {
             this.layers = layers; this.activeIdx = activeIdx; this.texts = texts;
+            this.label = label == null ? "编辑" : label;
         }
     }
 
@@ -117,6 +119,7 @@ public class Editor {
     private final Deque<State> undoStack = new ArrayDeque<>();
     private final Deque<State> redoStack = new ArrayDeque<>();
     private State lastSettled;
+    private String currentLabel = "打开图片";
 
     // ---------- 文档/图层访问 ----------
     public boolean hasImage() { return !layers.isEmpty(); }
@@ -150,6 +153,7 @@ public class Editor {
         l.canvas = img;
         layers.add(l);
         activeIdx = 0;
+        currentLabel = "打开图片";
         settle();
     }
 
@@ -162,9 +166,12 @@ public class Editor {
     }
 
     // ---------- 图层结构操作（离散，均一步可撤销） ----------
-    private void beginDiscrete() {
+    private void beginDiscrete() { beginDiscrete("编辑"); }
+
+    private void beginDiscrete(String label) {
         if (!layers.isEmpty()) pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = label;
     }
 
     private void endDiscrete() { settle(); }
@@ -174,7 +181,7 @@ public class Editor {
     /** 在活动层上方新建像素图层（给定像素，须为文档尺寸）。 */
     public Layer addLayer(BufferedImage img, String name) {
         if (layers.isEmpty()) return null;
-        beginDiscrete();
+        beginDiscrete("新建图层");
         Layer l = newLayer(name == null ? "图层 " + (layers.size() + 1) : name, "pixel");
         l.canvas = img;
         layers.add(activeIdx + 1, l);
@@ -186,7 +193,7 @@ public class Editor {
     /** 在活动层上方新建调整图层（无像素，管线作用于其下合成结果）。 */
     public Layer addAdjustmentLayer() {
         if (layers.isEmpty()) return null;
-        beginDiscrete();
+        beginDiscrete("新建调整图层");
         Layer l = newLayer("调整图层 " + (layers.size() + 1), "adj");
         layers.add(activeIdx + 1, l);
         activeIdx++;
@@ -196,7 +203,7 @@ public class Editor {
 
     public Layer duplicateLayer(int i) {
         if (i < 0 || i >= layers.size()) return null;
-        beginDiscrete();
+        beginDiscrete("复制图层");
         Layer c = layers.get(i).copy();
         c.id = "L" + (++layerSeq);
         c.name = layers.get(i).name + " 副本";
@@ -208,7 +215,7 @@ public class Editor {
 
     public boolean deleteLayer(int i) {
         if (layers.size() <= 1 || i < 0 || i >= layers.size()) return false;
-        beginDiscrete();
+        beginDiscrete("删除图层");
         layers.remove(i);
         if (activeIdx >= layers.size()) activeIdx = layers.size() - 1;
         endDiscrete();
@@ -217,7 +224,7 @@ public class Editor {
 
     public boolean moveLayer(int from, int to) {
         if (from < 0 || from >= layers.size() || to < 0 || to >= layers.size() || from == to) return false;
-        beginDiscrete();
+        beginDiscrete("移动图层");
         Layer l = layers.remove(from);
         layers.add(to, l);
         activeIdx = to;
@@ -231,13 +238,16 @@ public class Editor {
         Layer up = layers.get(i), down = layers.get(i - 1);
         if (down.kind.equals("adj")) return false;
         java.awt.Dimension d = getSize();
+        // 隐藏层也要把像素并进去，不能合并时悄悄删掉隐藏层内容
+        Layer downC = down.copy(); downC.visible = true;
+        Layer upC = up.copy(); upC.visible = true;
         List<Layer> pair = new ArrayList<>();
-        pair.add(down); pair.add(up);
+        pair.add(downC); pair.add(upC);
         BufferedImage merged = compositeStack(pair, d.width, d.height);
-        beginDiscrete();
+        beginDiscrete("向下合并");
         Layer nl = newLayer(down.name, "pixel");
         nl.canvas = merged;
-        nl.visible = down.visible;
+        nl.visible = down.visible || up.visible;
         layers.remove(i);
         layers.set(i - 1, nl);
         activeIdx = i - 1;
@@ -249,7 +259,7 @@ public class Editor {
     public boolean flatten() {
         if (layers.isEmpty()) return false;
         BufferedImage flat = bakeComposite();
-        beginDiscrete();
+        beginDiscrete("拼合图层");
         Layer nl = newLayer("背景", "pixel");
         nl.canvas = flat;
         layers.clear();
@@ -284,10 +294,27 @@ public class Editor {
         if (l.adj != null && !l.adj.isIdentity()) out = AdvAdjust.apply(out, l.adj);
         if (l.lut != null && Lut.isActive(l.lut)) out = Lut.apply(out, l.lut);
         if (includeFilter && l.filter != null) {
-            if (FiltersX.byId(l.filter) != null) out = FiltersX.apply(l.filter, out, l.filterParams);
-            else out = Filters.apply(l.filter, out, l.filterStrength);
+            if (FiltersX.byId(l.filter) != null) {
+                BufferedImage filtered = FiltersX.apply(l.filter, out, l.filterParams);
+                out = l.filterStrength >= 1 ? filtered : blendByStrength(out, filtered, l.filterStrength);
+            } else out = Filters.apply(l.filter, out, l.filterStrength);
         }
         return out;
+    }
+
+    /** 参数滤镜强度：原图与滤镜结果按强度线性混合（强度滑杆对参数滤镜同样有效）。 */
+    static BufferedImage blendByStrength(BufferedImage base, BufferedImage filtered, double strength) {
+        double k = Math.max(0, Math.min(1, strength));
+        if (k <= 0) return base;
+        int w = base.getWidth(), h = base.getHeight();
+        int[] a = Img.pixels(base), b = Img.pixels(filtered);
+        for (int i = 0; i < a.length; i++) {
+            int r = (int) Math.round(((a[i] >> 16) & 0xFF) + (((b[i] >> 16) & 0xFF) - ((a[i] >> 16) & 0xFF)) * k);
+            int g = (int) Math.round(((a[i] >> 8) & 0xFF) + (((b[i] >> 8) & 0xFF) - ((a[i] >> 8) & 0xFF)) * k);
+            int bl = (int) Math.round((a[i] & 0xFF) + ((b[i] & 0xFF) - (a[i] & 0xFF)) * k);
+            a[i] = (a[i] & 0xFF000000) | (r << 16) | (g << 8) | bl;
+        }
+        return Img.fromPixels(w, h, a);
     }
 
     /** 兼容旧 API：用活动层状态对任意源图跑完整管线。 */
@@ -312,18 +339,14 @@ public class Editor {
         for (Layer l : stack) {
             if (!l.visible || l.opacity <= 0) continue;
             if (l.kind.equals("adj")) {
-                if (!l.editsActive()) continue;
+                if (!l.editsActive() && l.style == null) continue;
                 BufferedImage backdrop = Img.fromPixels(w, h, acc);
-                BufferedImage adjusted = runLayerPipeline(l, backdrop, false);
-                int[] ap = Img.pixels(adjusted);
-                double k = l.opacity, u = 1 - k;
-                for (int i = 0; i < acc.length; i++) {
-                    int a = acc[i], b = ap[i];
-                    int r = (int) Math.round(((a >> 16) & 0xFF) * u + ((b >> 16) & 0xFF) * k);
-                    int g = (int) Math.round(((a >> 8) & 0xFF) * u + ((b >> 8) & 0xFF) * k);
-                    int bl = (int) Math.round((a & 0xFF) * u + (b & 0xFF) * k);
-                    acc[i] = (a & 0xFF000000) | (r << 16) | (g << 8) | bl;
-                }
+                // 调整层同样吃滤镜段；混合模式/蒙版/样式/不透明度全部参与合成，不再是死控件
+                BufferedImage adjusted = runLayerPipeline(l, backdrop, true);
+                adjusted = StylesBridge.applyInternal(adjusted, l);
+                int[] ext = StylesBridge.externalPaint(l, adjusted, w, h);
+                if (ext != null) Blend.compositeInto(acc, ext, "normal", l.opacity, maskBytes(l, w, h));
+                Blend.compositeInto(acc, Img.pixels(adjusted), l.blendMode, l.opacity, maskBytes(l, w, h));
                 continue;
             }
             if (l.canvas == null) continue;
@@ -389,6 +412,22 @@ public class Editor {
         return runLayerPipeline(a, a.canvas, true);
     }
 
+    /** 不含活动层调节/曲线/滤镜/高级/LUT 的合成（智能优化算目标值用，避免在已优化效果上叠增量）。 */
+    public BufferedImage bakeWithoutActiveAdjustments() {
+        if (layers.isEmpty()) return null;
+        List<Layer> stack = new ArrayList<>();
+        for (int i = 0; i < layers.size(); i++) {
+            Layer c = layers.get(i).copy();
+            if (i == activeIdx) {
+                c.params.reset(); c.curves.reset(); c.filter = null; c.filterParams = null;
+                c.adj = null; c.lut = null;
+            }
+            stack.add(c);
+        }
+        java.awt.Dimension d = getSize();
+        return compositeStack(stack, d.width, d.height);
+    }
+
     /** 当前完整效果：拼合 + 文字（所见即所得）。 */
     public BufferedImage bakeCurrent() {
         BufferedImage out = bakeComposite();
@@ -409,7 +448,7 @@ public class Editor {
         for (Layer l : layers) ls.add(l.copy());
         List<TextObject> ts = new ArrayList<>();
         for (TextObject t : texts) ts.add(t.copy());
-        return new State(ls, activeIdx, ts);
+        return new State(ls, activeIdx, ts, currentLabel);
     }
 
     private void restoreState(State s) {
@@ -418,6 +457,7 @@ public class Editor {
         activeIdx = Math.max(0, Math.min(s.activeIdx, layers.size() - 1));
         texts.clear();
         for (TextObject t : s.texts) texts.add(t.copy());
+        currentLabel = s.label;
         lastSettled = snapshotState();
     }
 
@@ -442,8 +482,12 @@ public class Editor {
         sb.append('|').append(a.lut == null ? "" : a.lut.id + "@" + a.lut.strength + "@" + Objects.hashCode(a.lut.cube));
         sb.append('|').append(a.visible).append('|').append(a.opacity).append('|').append(a.blendMode);
         sb.append('|').append(adjSig(a.adj));
+        sb.append('|').append(a.style == null ? "" : a.style.toString());
+        sb.append('|').append(a.mask == null ? 0 : System.identityHashCode(a.mask)).append(',').append(a.maskEnabled);
         sb.append('|').append(texts.size());
-        for (TextObject t : texts) sb.append('|').append(t.text).append(',').append(t.x).append(',').append(t.y);
+        for (TextObject t : texts) sb.append('|').append(t.text).append(',').append(t.x).append(',').append(t.y)
+                .append(',').append(t.size).append(',').append(t.fontName).append(',').append(t.bold)
+                .append(',').append(t.italic).append(',').append(t.outline).append(',').append(t.color.getRGB());
         return sb.toString();
     }
 
@@ -456,15 +500,28 @@ public class Editor {
      * 调节检查点：滑杆松手/曲线拖完时调用。活动层的常驻数值与上个安定状态不同才入栈——
      * 数值本身始终常驻不归零，Ctrl+Z 逐步退回。
      */
-    public boolean checkpointAdjust() {
+    public boolean checkpointAdjust() { return checkpointAdjust("调节"); }
+
+    public boolean checkpointAdjust(String label) {
         if (layers.isEmpty() || lastSettled == null) return false;
         String sig = activeSig();
         if (sig.equals(lastSig)) return false;
         pushUndo(lastSettled);
         redoStack.clear();
+        currentLabel = label;
         lastSettled = snapshotState();
         lastSig = sig;
         return true;
+    }
+
+    /** 是否有任何编辑（F8 未编辑提示用）。 */
+    public boolean hasEdits() {
+        if (!texts.isEmpty() || !undoStack.isEmpty()) return true;
+        for (Layer l : layers) {
+            if (l.editsActive() || l.style != null || l.mask != null || !l.visible
+                    || l.opacity < 1 || !"normal".equals(l.blendMode)) return true;
+        }
+        return layers.size() > 1;
     }
 
     /** 重置活动层待生效调节：参数归零 + 曲线恒等（随后由调用方记检查点，可撤销回来）。 */
@@ -483,6 +540,7 @@ public class Editor {
         if (id.equals(a.filter) && s == a.filterStrength && a.filterParams == null) return true;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "滤镜";
         a.filter = id;
         a.filterStrength = s;
         a.filterParams = null;
@@ -496,7 +554,9 @@ public class Editor {
         if (a == null || id == null) return false;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "参数滤镜";
         a.filter = id;
+        a.filterStrength = 1.0;
         a.filterParams = params == null ? null : new LinkedHashMap<>(params);
         settle();
         return true;
@@ -507,6 +567,7 @@ public class Editor {
         if (a == null || a.filter == null) return false;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "取消滤镜";
         a.filter = null;
         a.filterParams = null;
         settle();
@@ -526,6 +587,7 @@ public class Editor {
         if (a == null) return;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "高级调整";
         a.adj = s == null ? null : s.copy();
         settle();
     }
@@ -535,24 +597,50 @@ public class Editor {
         if (a == null) return;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "LUT 调色";
         a.lut = s == null ? null : s.copy();
         settle();
     }
 
     public void setStyle(Map<String, Object> style) {
         Layer a = activeLayer();
-        if (a == null || a.kind.equals("adj")) return;
+        if (a == null) return;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "图层样式";
         a.style = style == null ? null : deepCopyMap(style);
+        settle();
+    }
+
+    /** 样式对话框实时预览：只改状态不入栈，关闭时由调用方用快照提交/还原。 */
+    public void setStyleLive(Map<String, Object> style) {
+        Layer a = activeLayer();
+        if (a == null) return;
+        a.style = style == null ? null : deepCopyMap(style);
+    }
+
+    /** 捕获当前文档快照（不透明句柄，供对话框取消还原/确认提交）。 */
+    public Object captureSnapshot() { return snapshotState(); }
+
+    public void restoreSnapshot(Object snap) {
+        if (snap instanceof State st) { restoreState(st); lastSig = activeSig(); }
+    }
+
+    /** 把先前捕获的快照作为一步撤销入栈（对话框确认时调用，状态已是新状态）。 */
+    public void commitSnapshot(Object snap, String label) {
+        if (!(snap instanceof State st)) return;
+        pushUndo(st);
+        redoStack.clear();
+        currentLabel = label;
         settle();
     }
 
     public void setLayerMask(BufferedImage mask, boolean enabled) {
         Layer a = activeLayer();
-        if (a == null || a.kind.equals("adj")) return;
+        if (a == null) return;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "图层蒙版";
         a.mask = mask;
         a.maskEnabled = enabled;
         settle();
@@ -563,6 +651,7 @@ public class Editor {
         if (i < 0 || i >= layers.size()) return;
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "图层属性";
         Layer l = layers.get(i);
         if (visible != null) l.visible = visible;
         if (opacity != null) l.opacity = Math.max(0, Math.min(1, opacity));
@@ -575,11 +664,14 @@ public class Editor {
      * 通用提交：把新像素设为活动层像素并重置活动层待生效状态（旧状态整套入撤销栈）。
      * 单图层时与旧版 commitImage 语义完全一致。
      */
-    public void commitImage(BufferedImage newBase) {
+    public void commitImage(BufferedImage newBase) { commitImage(newBase, "编辑"); }
+
+    public void commitImage(BufferedImage newBase, String label) {
         Layer a = activeLayer();
         if (a == null) { setFreshImage(newBase); return; }
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = label;
         if (a.kind.equals("adj")) { // 调整层无像素：落到其下最近的像素层
             a = bottomPixelLayer();
             if (a == null) return;
@@ -605,7 +697,7 @@ public class Editor {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         for (TextObject t : texts) t.render(g);
         g.dispose();
-        commitImage(baked);   // 先提交（快照含文字，撤销可恢复文字对象）
+        commitImage(baked, "栅格化文字");   // 先提交（快照含文字，撤销可恢复文字对象）
         texts.clear();
         settle();
         return true;
@@ -613,20 +705,35 @@ public class Editor {
 
     /** 对全部像素层的像素与蒙版施加同一变换（几何操作用：旋转/翻转/改尺寸/裁剪）。 */
     public void transformAllLayers(java.util.function.Function<BufferedImage, BufferedImage> fn) {
+        transformAllLayers(fn, "几何变换", null);
+    }
+
+    /** 同上，并把文字锚点按 textFn(oldDocSize, text) 映射到新坐标（几何操作不丢文字位置）。 */
+    public void transformAllLayers(java.util.function.Function<BufferedImage, BufferedImage> fn, String label,
+                                   java.util.function.BiFunction<java.awt.Dimension, TextObject, java.awt.geom.Point2D> textFn) {
         if (layers.isEmpty()) return;
+        java.awt.Dimension oldSize = getSize();
         pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = label;
         for (Layer l : layers) {
             if (l.canvas != null) l.canvas = fn.apply(l.canvas);
             if (l.mask != null) l.mask = fn.apply(l.mask);
+        }
+        if (textFn != null) for (TextObject t : texts) {
+            java.awt.geom.Point2D p = textFn.apply(oldSize, t);
+            if (p != null) { t.x = p.getX(); t.y = p.getY(); }
         }
         settle();
     }
 
     /** 外部批量改动（如套用配方）前调用：把当前安定状态入撤销栈。改完后须调 settleAfterExternalChange()。 */
-    public void pushHistorySnapshot() {
+    public void pushHistorySnapshot() { pushHistorySnapshot("编辑"); }
+
+    public void pushHistorySnapshot(String label) {
         if (!layers.isEmpty()) pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = label;
     }
 
     /** 外部批量改动后调用：刷新安定状态基准。 */
@@ -636,6 +743,7 @@ public class Editor {
     public void replaceDocument(List<Layer> newLayers, int newActive, List<TextObject> newTexts) {
         if (!layers.isEmpty()) pushUndo(snapshotState());
         redoStack.clear();
+        currentLabel = "打开工程";
         layers.clear();
         for (Layer l : newLayers) {
             if (l.id == null) l.id = "L" + (++layerSeq);
@@ -651,6 +759,230 @@ public class Editor {
         texts.clear();
         if (newTexts != null) for (TextObject t : newTexts) texts.add(t.copy());
         settle();
+    }
+
+    // ---------- 绘画 / 选区 / 蒙版编辑 / 自由变换（活动像素层，一步可撤销） ----------
+    private Layer requirePixelLayer() {
+        Layer a = activeLayer();
+        return (a == null || a.canvas == null) ? null : a;
+    }
+
+    /** 画笔/橡皮一笔：points 为图像坐标折线，size 为笔宽 px。erase=true 时擦除 alpha。 */
+    public boolean paintStroke(List<java.awt.Point> points, java.awt.Color color, int size, boolean erase) {
+        Layer a = requirePixelLayer();
+        if (a == null || points == null || points.isEmpty()) return false;
+        beginDiscrete(erase ? "橡皮擦" : "画笔");
+        BufferedImage img = Img.copy(a.canvas);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        if (erase) g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.CLEAR));
+        else g.setColor(color);
+        g.setStroke(new java.awt.BasicStroke(Math.max(1, size), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+        if (points.size() == 1) {
+            int r = Math.max(1, size / 2);
+            g.fillOval(points.get(0).x - r, points.get(0).y - r, r * 2, r * 2);
+        } else {
+            for (int i = 1; i < points.size(); i++)
+                g.drawLine(points.get(i - 1).x, points.get(i - 1).y, points.get(i).x, points.get(i).y);
+        }
+        g.dispose();
+        a.canvas = img;
+        endDiscrete();
+        return true;
+    }
+
+    /** 形状：kind=rect/ellipse/line，rect 为图像坐标包围盒。 */
+    public boolean paintShape(java.awt.Rectangle rect, String kind, java.awt.Color color, int size, boolean fill) {
+        Layer a = requirePixelLayer();
+        if (a == null || rect == null || rect.width < 1 || rect.height < 1) return false;
+        beginDiscrete("形状");
+        BufferedImage img = Img.copy(a.canvas);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(color);
+        g.setStroke(new java.awt.BasicStroke(Math.max(1, size), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+        switch (kind == null ? "rect" : kind) {
+            case "ellipse" -> { if (fill) g.fillOval(rect.x, rect.y, rect.width, rect.height); else g.drawOval(rect.x, rect.y, rect.width, rect.height); }
+            case "line" -> g.drawLine(rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+            default -> { if (fill) g.fillRect(rect.x, rect.y, rect.width, rect.height); else g.drawRect(rect.x, rect.y, rect.width, rect.height); }
+        }
+        g.dispose();
+        a.canvas = img;
+        endDiscrete();
+        return true;
+    }
+
+    /** 选区操作：fill 填充颜色 / erase 擦除选区内 / eraseOutside 擦除选区外。 */
+    public boolean selectionOp(java.awt.Rectangle rect, String op, java.awt.Color color) {
+        Layer a = requirePixelLayer();
+        if (a == null || rect == null || rect.width < 1 || rect.height < 1) return false;
+        if (!op.equals("fill") && !op.equals("erase") && !op.equals("eraseOutside")) return false;
+        beginDiscrete("选区" + ("fill".equals(op) ? "填充" : "擦除"));
+        BufferedImage img = Img.copy(a.canvas);
+        Graphics2D g = img.createGraphics();
+        java.awt.Rectangle full = new java.awt.Rectangle(0, 0, img.getWidth(), img.getHeight());
+        java.awt.Rectangle r = rect.intersection(full);
+        switch (op) {
+            case "fill" -> { g.setColor(color); g.fillRect(r.x, r.y, r.width, r.height); }
+            case "erase" -> {
+                g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.CLEAR));
+                g.fillRect(r.x, r.y, r.width, r.height);
+            }
+            case "eraseOutside" -> {
+                g.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.CLEAR));
+                g.fillRect(0, 0, img.getWidth(), r.y);
+                g.fillRect(0, r.y + r.height, img.getWidth(), img.getHeight() - r.y - r.height);
+                g.fillRect(0, r.y, r.x, r.height);
+                g.fillRect(r.x + r.width, r.y, img.getWidth() - r.x - r.width, r.height);
+            }
+            default -> { }
+        }
+        g.dispose();
+        a.canvas = img;
+        endDiscrete();
+        return true;
+    }
+
+    /** 把选区内容复制为新图层（其余区域透明）。 */
+    public boolean copySelectionToLayer(java.awt.Rectangle rect) {
+        Layer a = requirePixelLayer();
+        if (a == null || rect == null || rect.width < 1 || rect.height < 1) return false;
+        java.awt.Dimension d = getSize();
+        BufferedImage src = runLayerPipeline(a, a.canvas, true);
+        BufferedImage out = new BufferedImage(d.width, d.height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        g.setClip(rect);
+        g.drawImage(src, 0, 0, null);
+        g.dispose();
+        addLayer(out, "选区副本");
+        return true;
+    }
+
+    /** 蒙版画笔一笔：white=true 涂白（显现），false 涂黑（隐藏）；无蒙版时先建全白蒙版。 */
+    public boolean maskStroke(List<java.awt.Point> points, boolean white, int size) {
+        Layer a = activeLayer();
+        if (a == null || points == null || points.isEmpty()) return false;
+        java.awt.Dimension d = getSize();
+        beginDiscrete("蒙版画笔");
+        BufferedImage m = a.mask == null ? whiteMask(d.width, d.height) : Img.copy(a.mask);
+        if (m.getWidth() != d.width || m.getHeight() != d.height) m = Img.resize(m, d.width, d.height);
+        Graphics2D g = m.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(white ? java.awt.Color.WHITE : java.awt.Color.BLACK);
+        g.setStroke(new java.awt.BasicStroke(Math.max(1, size), java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+        if (points.size() == 1) {
+            int r = Math.max(1, size / 2);
+            g.fillOval(points.get(0).x - r, points.get(0).y - r, r * 2, r * 2);
+        } else for (int i = 1; i < points.size(); i++)
+            g.drawLine(points.get(i - 1).x, points.get(i - 1).y, points.get(i).x, points.get(i).y);
+        g.dispose();
+        a.mask = m;
+        a.maskEnabled = true;
+        endDiscrete();
+        return true;
+    }
+
+    static BufferedImage whiteMask(int w, int h) {
+        BufferedImage m = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = m.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, w, h);
+        g.dispose();
+        return m;
+    }
+
+    /** 蒙版操作：addWhite/addBlack/invert/delete/toggle。 */
+    public boolean maskOp(String op) {
+        Layer a = activeLayer();
+        if (a == null) return false;
+        if (!java.util.Set.of("addWhite", "addBlack", "invert", "delete", "toggle").contains(op)) return false;
+        java.awt.Dimension d = getSize();
+        beginDiscrete("图层蒙版");
+        switch (op) {
+            case "addWhite" -> { a.mask = whiteMask(d.width, d.height); a.maskEnabled = true; }
+            case "addBlack" -> {
+                BufferedImage m = new BufferedImage(d.width, d.height, BufferedImage.TYPE_INT_ARGB);
+                Graphics2D g = m.createGraphics(); g.setColor(java.awt.Color.BLACK); g.fillRect(0, 0, d.width, d.height); g.dispose();
+                a.mask = m; a.maskEnabled = true;
+            }
+            case "invert" -> {
+                if (a.mask == null) { a.mask = whiteMask(d.width, d.height); }
+                int[] px = Img.pixels(a.mask);
+                for (int i = 0; i < px.length; i++) {
+                    int v = 255 - ((px[i] >> 16) & 0xFF);
+                    px[i] = 0xFF000000 | (v << 16) | (v << 8) | v;
+                }
+                a.mask = Img.fromPixels(a.mask.getWidth(), a.mask.getHeight(), px);
+                a.maskEnabled = true;
+            }
+            case "delete" -> a.mask = null;
+            case "toggle" -> a.maskEnabled = !a.maskEnabled;
+            default -> { }
+        }
+        endDiscrete();
+        return true;
+    }
+
+    /** 自由变换活动像素层内容：平移 dx/dy px、缩放 scalePct %、旋转 angleDeg 度（绕画布中心）。 */
+    public boolean transformActiveLayer(double dx, double dy, double scalePct, double angleDeg) {
+        Layer a = requirePixelLayer();
+        if (a == null) return false;
+        java.awt.Dimension d = getSize();
+        beginDiscrete("自由变换");
+        BufferedImage out = new BufferedImage(d.width, d.height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        java.awt.geom.AffineTransform at = new java.awt.geom.AffineTransform();
+        at.translate(d.width / 2.0 + dx, d.height / 2.0 + dy);
+        at.rotate(Math.toRadians(angleDeg));
+        double sc = Math.max(0.01, scalePct / 100.0);
+        at.scale(sc, sc);
+        at.translate(-d.width / 2.0, -d.height / 2.0);
+        g.setTransform(at);
+        g.drawImage(a.canvas, 0, 0, null);
+        g.dispose();
+        a.canvas = out;
+        endDiscrete();
+        return true;
+    }
+
+    /** 以给定像素替换活动层画布并保留其余状态（抠图换背景等一步提交）。 */
+    public boolean replaceActiveCanvas(BufferedImage img, String label) {
+        Layer a = requirePixelLayer();
+        if (a == null || img == null) return false;
+        beginDiscrete(label);
+        a.canvas = img;
+        a.params.reset(); a.curves.reset();
+        a.filter = null; a.filterParams = null; a.filterStrength = 1.0;
+        a.adj = null; a.lut = null;
+        endDiscrete();
+        return true;
+    }
+
+    /** 把活动层临时替换为 img 后的完整合成（含文字），供抠图预览在多图层文档里所见即所得。 */
+    public BufferedImage compositeWithActiveReplaced(BufferedImage img) {
+        if (layers.isEmpty() || img == null) return bakeCurrent();
+        List<Layer> stack = new ArrayList<>();
+        for (int i = 0; i < layers.size(); i++) {
+            Layer c = layers.get(i).copy();
+            if (i == activeIdx) {
+                c.canvas = img; c.kind = "pixel";
+                c.params.reset(); c.curves.reset(); c.filter = null; c.filterParams = null;
+                c.adj = null; c.lut = null; c.style = null; c.mask = null;
+                c.visible = true; c.opacity = 1; c.blendMode = "normal";
+            }
+            stack.add(c);
+        }
+        java.awt.Dimension d = getSize();
+        BufferedImage out = compositeStack(stack, d.width, d.height);
+        if (!texts.isEmpty()) {
+            Graphics2D g = out.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            for (TextObject t : texts) t.render(g);
+            g.dispose();
+        }
+        return out;
     }
 
     // ---------- 历史 ----------
@@ -673,4 +1005,16 @@ public class Editor {
     /** 历史条目标签（供历史面板显示）：返回撤销栈深度与重做栈深度。 */
     public int undoDepth() { return undoStack.size(); }
     public int redoDepth() { return redoStack.size(); }
+
+    /** 历史步骤名：过去（最早->最近）+ 当前 + 可重做（下一步->更远）。 */
+    public List<String> historyLabels() {
+        List<String> out = new ArrayList<>();
+        List<State> past = new ArrayList<>(undoStack); // 栈顶在前
+        for (int i = past.size() - 1; i >= 0; i--) out.add(past.get(i).label);
+        out.add("▶ " + currentLabel);
+        for (State st : redoStack) out.add(st.label); // 栈顶=下一步
+        return out;
+    }
+
+    public String currentLabel() { return currentLabel; }
 }

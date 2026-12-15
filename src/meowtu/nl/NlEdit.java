@@ -200,6 +200,7 @@ public final class NlEdit {
         target.vibrance += d.vibrance; target.highlights += d.highlights; target.shadows += d.shadows;
         target.whites += d.whites; target.blacks += d.blacks; target.clarity += d.clarity; target.sharpen += d.sharpen;
         P.absolutes.forEach((k, v) -> setTo(target, k, v));
+        target.clampAll();
     }
 
     // ---------- JS CUSTOM：自定义像素 op 逐式移植（入参为 ARGB 像素数组） ----------

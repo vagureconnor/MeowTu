@@ -43,12 +43,12 @@
       R('angle', '角度 °', -180, 180, 120), R('distance', '距离 px', 0, 100, 5),
       R('choke', '阻塞 %', 0, 100, 0), R('size', '大小 px', 0, 100, 5)] },
     { id: 'innerGlow', name: '内发光', params: [
-      B('blend', 'screen'), O('opacity', 75), C('color', '颜色', '#ffffbe'),
+      B('blend', 'screen'), O('opacity', 85), C('color', '颜色', '#ffd27a'),
       { k: 'source', label: '源', t: 'select', def: 'edge', opts: [['edge', '边缘'], ['center', '中心']] },
-      R('choke', '阻塞 %', 0, 100, 0), R('size', '大小 px', 0, 100, 5), R('range', '范围 %', 1, 100, 50)] },
+      R('choke', '阻塞 %', 0, 100, 0), R('size', '大小 px', 0, 100, 18), R('range', '范围 %', 1, 100, 65)] },
     { id: 'satin', name: '光泽', params: [
-      B('blend', 'multiply'), C('color', '颜色', '#000000'), O('opacity', 50),
-      R('angle', '角度 °', -180, 180, 90), R('distance', '距离 px', 0, 100, 50), R('size', '大小 px', 0, 100, 80),
+      B('blend', 'multiply'), C('color', '颜色', '#000000'), O('opacity', 35),
+      R('angle', '角度 °', -180, 180, 90), R('distance', '距离 px', 0, 100, 11), R('size', '大小 px', 0, 100, 14),
       { k: 'invert', label: '反相', t: 'check', def: true }] },
     { id: 'colorOverlay', name: '颜色叠加', params: [
       B('blend', 'normal'), C('color', '颜色', '#ff0000'), O('opacity', 100)] },
@@ -228,6 +228,23 @@
     return m;
   }
   function glowMap(shape, w, h, s, inner) { // Softer 技术；Linear 等高线 → ranged LUT = min(v/range, 1)
+    if (inner && s.source !== 'center') {
+      // 画布边界也是形状边缘：满幅不透明层也要能从四边向内发光（否则整层恒为 0、看不见）。
+      const din = distInside(shape, w, h);
+      const m = new Float32Array(w * h);
+      const size = Math.max(1, s.size), chokePx = size * (s.choke || 0) / 100;
+      const range = Math.min(Math.max(s.range / 100, 0.01), 1);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (shape[i] <= EPS) continue;
+        const border = Math.min(x, y, w - 1 - x, h - 1 - y) + 0.5;
+        const d = Math.min(din[i], border);
+        let v = clamp01(1 - Math.max(0, d - chokePx) / size);
+        v = Math.min(Math.pow(v, 0.7) / range, 1);
+        m[i] = v * shape[i];
+      }
+      return m;
+    }
     let src = copy(shape);
     if (inner) for (let i = 0; i < src.length; i++) src[i] = 1 - src[i];
     const [r, bw] = spreadSplit(s.size, inner ? s.choke : s.spread);
@@ -248,8 +265,9 @@
     const [dx, dy] = offset(s.angle, Math.max(s.distance, 1)); // satin_distance：距离 0 按 1 px
     let a = shifted(shape, w, h, dx, dy, 0);
     let b = shifted(shape, w, h, -dx, -dy, 0);
-    if (s.size === 1) { sizeOneBlur(a, w, h); sizeOneBlur(b, w, h); }
-    else { tent(a, w, h, s.size); tent(b, w, h, s.size); }
+    const blur = Math.max(1, Math.min(s.size, Math.max(6, s.distance * 1.6)));
+    if (blur === 1) { sizeOneBlur(a, w, h); sizeOneBlur(b, w, h); }
+    else { tent(a, w, h, blur); tent(b, w, h, blur); }
     const m = new Float32Array(w * h);
     for (let i = 0; i < m.length; i++) {
       let v = Math.abs(a[i] - b[i]);

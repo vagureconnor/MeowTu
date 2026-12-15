@@ -329,7 +329,7 @@ public final class LayerStyles {
     }
     public static float[] distOutside(float[] shape, int w, int h) {
         float[] seeds = new float[w * h];
-        for (int i = 0; i < seeds.length; i++) seeds[i] = shape[i] > EPS ? (float) (1 - Math.min(shape[i], 1)) : (float) CH_INF;
+        for (int i = 0; i < seeds.length; i++) seeds[i] = shape[i] > EPS ? 1 - Math.min(shape[i], 1) : (float) CH_INF;
         float[] d = chamferFrom(seeds, w, h);
         for (int i = 0; i < d.length; i++) d[i] = (float) (shape[i] > EPS ? -0.5 : d[i] - 0.5);
         return d;
@@ -521,7 +521,7 @@ public final class LayerStyles {
     }
     static float[] relative(float[] m, float[] shape) {
         float[] out = new float[m.length];
-        for (int i = 0; i < m.length; i++) out[i] = shape[i] > EPS ? (float) Math.min(m[i] / shape[i], 1) : 0;
+        for (int i = 0; i < m.length; i++) out[i] = shape[i] > EPS ? Math.min(m[i] / shape[i], 1) : 0;
         return out;
     }
     /** 由形状构建两组油漆。knockOut 0..1：投影被形状挖去的比例（层混合非普通时传 1，普通传 0）。 */

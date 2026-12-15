@@ -276,14 +276,25 @@ public final class NlParse {
         Set<String> numericOps = new java.util.HashSet<>();
         for (Map.Entry<String, String> e : PARAM_ENTRIES) {
             String name = e.getKey(), op = e.getValue();
+            // 支持负号（调到-20 / 亮度-20 / 负20）与曝光小数（曝光加0.5 / 调到-1.5，单位 EV）
             Pattern re = Pattern.compile(Pattern.quote(name)
-                    + "\\s*(加|减|增加|提高|降低|调到|设为|设置为|到)?\\s*(\\d+|[一二两三四五六七八九十百]+)");
+                    + "\\s*(加|减|增加|提高|降低|调到|设为|设置为|到)?\\s*(-|负)?\\s*(\\d+(?:\\.\\d+)?|[一二两三四五六七八九十百]+)");
             Matcher m = re.matcher(clause);
             if (m.find()) {
-                Integer v = cnToNum(m.group(2));
+                String numText = m.group(3);
+                Integer v;
+                if (numText.contains(".")) {
+                    double dv = Double.parseDouble(numText);
+                    // 小数只对曝光有意义（EV）；其余参数取整
+                    v = op.equals("exposure") ? (int) Math.round(dv * 10) : (int) Math.round(dv);
+                } else {
+                    v = cnToNum(numText);
+                    // 曝光整数按 EV 理解（曝光加1 = +1EV = delta 10）；大于 3 的整数按 0.1EV 刻度理解（加10 = +1EV）
+                    if (v != null && op.equals("exposure") && v <= 3) v = v * 10;
+                }
                 if (v != null) {
                     String verb = m.group(1) == null ? "" : m.group(1);
-                    boolean neg = verb.contains("减") || verb.contains("降低");
+                    boolean neg = verb.contains("减") || verb.contains("降低") || m.group(2) != null;
                     Op o = new Op(region, op, neg ? -v : v);
                     o.absolute = verb.contains("调到") || verb.contains("设为") || verb.contains("到");
                     result.ops.add(o);
@@ -339,8 +350,14 @@ public final class NlParse {
             if (prev != null) prev.delta += o.delta;
             else { Op cp = o.copy(); merged.put(k, cp); out.add(cp); }
         }
-        for (Op o : out)
-            if (o.delta != null && !o.op.equals("bw")) o.delta = Math.max(-60, Math.min(60, o.delta));
+        for (Op o : out) {
+            if (o.delta == null || o.op.equals("bw")) continue;
+            // 绝对值按参数合法范围钳制（亮度调到80 就该是 80，不是被 60 截断）；
+            // 相对增量仍封顶 60 防一句拉爆。曝光 delta 单位 0.1EV，范围 ±30。
+            int cap = o.op.equals("exposure") ? 30 : (o.absolute ? 100 : 60);
+            o.delta = Math.max(-cap, Math.min(cap, o.delta));
+            if (o.op.equals("sharpen") && o.absolute) o.delta = Math.max(0, o.delta);
+        }
         result.ops.clear();
         result.ops.addAll(out);
         return result;

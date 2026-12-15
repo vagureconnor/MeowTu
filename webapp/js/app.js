@@ -48,6 +48,27 @@ function imgSize() {
 /* 显示尺寸确定性适配：CSS 百分比约束存在参照循环，旋转交换宽高后会溢出舞台；
    改为按舞台可用区（扣 padding）与画布宽高比算显式 px 尺寸，wrap 随画布尺寸走。
    不放大（k≤1），与旧行为一致。坐标换算都走 getBoundingClientRect 比例，不受影响。 */
+/* 画布视图缩放/平移（pinch/滚轮/拖动）：只动显示变换，不动图片像素。
+   坐标换算走 getBoundingClientRect 比例，天然兼容缩放。 */
+const view = { s: 1, x: 0, y: 0 };
+let lastFitKey = '';
+function applyView() {
+  wrap.style.transform = 'translate(' + view.x + 'px,' + view.y + 'px) scale(' + view.s + ')';
+  const btn = $('#btnZoomReset');
+  if (btn) btn.hidden = !(Math.abs(view.s - 1) > 0.01 || Math.abs(view.x) > 2 || Math.abs(view.y) > 2);
+}
+function resetView() { view.s = 1; view.x = 0; view.y = 0; applyView(); }
+function zoomAt(clientX, clientY, newS) {
+  const s = Math.max(1, Math.min(6, newS));
+  const r = stage.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const k = s / view.s;
+  view.x = (clientX - cx) - ((clientX - cx) - view.x) * k;
+  view.y = (clientY - cy) - ((clientY - cy) - view.y) * k;
+  view.s = s;
+  if (s === 1) { view.x = 0; view.y = 0; }
+  applyView();
+}
 function fitDisplay() {
   if (!hasImg() || !editorCanvas.width || !editorCanvas.height) {
     editorCanvas.style.width = ''; editorCanvas.style.height = '';
@@ -60,14 +81,35 @@ function fitDisplay() {
   const k = Math.min(1, aw / editorCanvas.width, ah / editorCanvas.height);
   editorCanvas.style.width = Math.max(1, Math.floor(editorCanvas.width * k)) + 'px';
   editorCanvas.style.height = Math.max(1, Math.floor(editorCanvas.height * k)) + 'px';
+  const key = editorCanvas.width + 'x' + editorCanvas.height;
+  if (key !== lastFitKey) { lastFitKey = key; resetView(); }
 }
 window.addEventListener('resize', fitDisplay);
 
-/* 安全调用引擎方法（支持同步/异步），失败时提示 */
+/* 安全调用引擎方法（支持同步/异步），失败时提示。
+   大图（>200 万像素）先亮忙碌提示并让它画出来，再跑同步重活，避免界面假死无反馈。 */
+let busyDepth = 0;
+async function withBusy(label, fn) {
+  const s = imgSize();
+  const heavy = s && s.w * s.h > 2000000;
+  if (heavy) {
+    busyDepth++;
+    $('#busyText').textContent = label || '处理中…';
+    $('#busy').hidden = false;
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+  }
+  try { return await fn(); }
+  finally {
+    if (heavy && --busyDepth <= 0) { busyDepth = 0; $('#busy').hidden = true; }
+  }
+}
 async function call(fn, failMsg) {
   if (!editor) { setStatus('编辑引擎未就绪'); return false; }
-  try { const r = await fn(); return r !== false; }
-  catch (e) { setStatus((failMsg || '操作失败') + '：' + (e && e.message ? e.message : '未知错误')); return false; }
+  try {
+    const label = (failMsg || '处理').replace(/失败$/, '') + '中…';
+    const r = await withBusy(label, fn);
+    return r !== false;
+  } catch (e) { setStatus((failMsg || '操作失败') + '：' + (e && e.message ? e.message : '未知错误')); return false; }
 }
 
 /* ---------------- 原图快照（对比用） ---------------- */
@@ -202,22 +244,7 @@ async function loadProjectFile(file) {
     applyExportDefault();
   }
 }
-async function loadSample() {
-  if (!editor) { setStatus('编辑引擎未就绪'); return; }
-  if (isDirty() && !await confirmDiscard()) { setStatus('已取消'); return; }
-  setStatus('正在生成示例图…');
-  const ok = await call(() => editor.newSample(), '示例图生成失败');
-  if (ok) {
-    sourceFormat = null; sourceBytes = 0;
-    setStatus('示例图已生成，可以开始试用各功能');
-    exitSelectMode();
-    snapshotFromCanvas();
-    exportedCounter = changeCounter;
-    syncUIFromEngine();
-    refresh();
-    applyExportDefault();
-  }
-}
+async function loadSample() { return loadSampleArt('sunset', false); }
 
 $('#btnOpen').addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
@@ -317,6 +344,9 @@ if (editor && typeof editor.on === 'function') {
 /* ---------------- 标签页 & 工具 ---------------- */
 let currentTab = 'adjust';
 function switchTab(name) {
+  // 切标签即退出选框/透视/变换模式，不留确认条与残影（选框模式切不出去的修复）
+  if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
+  else if (mode === 'transform') exitTransform(false);
   currentTab = name;
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.page').forEach(p => p.classList.toggle('active', p.dataset.page === name));
@@ -334,7 +364,11 @@ function setTool(name) {
   else if (name === 'text') switchTab('text');
   else if (name === 'cutout') { switchTab('cutout'); }
   else if (name === 'perspective') { switchTab('geometry'); if (hasImg()) enterPerspectiveMode(); else setStatus('先打开一张图片，再做透视矫正'); }
-  else switchTab(currentTab); // browse：保持当前标签
+  else { // browse：退出选框类模式，保持当前标签
+    if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
+    else if (mode === 'transform') exitTransform(false);
+    switchTab(currentTab);
+  }
 }
 $$('.tool').forEach(t => t.addEventListener('click', () => setTool(t.dataset.tool)));
 
@@ -630,8 +664,8 @@ function clampPoint(p) {
 function sizeOverlay() {
   const r = wrap.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
-  overlay.width = Math.max(1, Math.round(r.width * dpr));
-  overlay.height = Math.max(1, Math.round(r.height * dpr));
+  overlay.width = Math.max(1, Math.round(r.width / view.s * dpr));
+  overlay.height = Math.max(1, Math.round(r.height / view.s * dpr));
 }
 function clearOverlay() {
   const ctx = overlay.getContext('2d');
@@ -714,8 +748,8 @@ function drawOverlay() {
   const sz = imgSize();
   if (!sz || !editorCanvas.width) return;
   const cr = editorCanvas.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
-  const ox = (cr.left - wr.left) * dpr, oy = (cr.top - wr.top) * dpr;
-  const sx = cr.width / sz.w * dpr, sy = cr.height / sz.h * dpr;
+  const ox = (cr.left - wr.left) / view.s * dpr, oy = (cr.top - wr.top) / view.s * dpr;
+  const sx = cr.width / view.s / sz.w * dpr, sy = cr.height / view.s / sz.h * dpr;
   drawSelAnts(ctx, ox, oy, sx, sy, sz);
   drawSelDraft(ctx, ox, oy, sx, sy, dpr);
   drawBrushOverlay(ctx, ox, oy, sx, sy, dpr);
@@ -766,8 +800,11 @@ function drawOverlay() {
   ctx.stroke();
 }
 
+let activePointerId = null; // 当前拖动的那根手指/鼠标；第二指不劫持选框（改走 pinch 缩放）
 overlay.addEventListener('pointerdown', e => {
   if (!hasImg()) return;
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
+  activePointerId = e.pointerId;
   const p = toImage(e);
   if (mode === 'brush') {
     brushHover = p;
@@ -857,6 +894,7 @@ overlay.addEventListener('pointerdown', e => {
   }
 });
 overlay.addEventListener('pointermove', e => {
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
   if (mode === 'transform' && tfDrag) { tfUpdateFromDrag(e); return; }
   if (mode === 'brush') {
     const p = toImage(e);
@@ -889,14 +927,18 @@ overlay.addEventListener('pointermove', e => {
     syncTexts();
   }
 });
-overlay.addEventListener('pointerup', () => {
+overlay.addEventListener('pointerup', e => {
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
+  activePointerId = null;
   if (tfDrag) { tfDrag = null; if (tfQuad && mode === 'transform' && editor) editor.setTransformPreview(tfQuad); }
   if (strokeCtx) finishStroke();
   else if (shapeDrag) commitShape();
   if (dragInfo && (dragInfo.kind === 'seldrag' || dragInfo.kind === 'lasso')) commitSelDraft();
   dragInfo = null;
 });
-overlay.addEventListener('pointercancel', () => {
+overlay.addEventListener('pointercancel', e => {
+  if (activePointerId != null && e.pointerId !== activePointerId) return;
+  activePointerId = null;
   tfDrag = null;
   if (strokeCtx) finishStroke();
   if (shapeDrag) { shapeDrag = null; drawOverlay(); }
@@ -908,6 +950,68 @@ new ResizeObserver(() => {
   if (selection || perspQuad || tfQuad || selDraft || (lastState && lastState.selection && lastState.selection.active)) drawOverlay();
 }).observe(wrap);
 overlay.addEventListener('dblclick', () => { if (mode === 'transform') exitTransform(true); });
+
+/* pinch 缩放 + 平移：双指在任何模式下缩放画布（同时取消进行中的单指拖动，不劫持选框）；
+   单指/鼠标在浏览模式拖动平移（已放大时）；滚轮缩放；双击空白复位。 */
+(function viewGestures() {
+  const pts = new Map();
+  let pinch = null, pan = null, lastTap = 0;
+  stage.addEventListener('pointerdown', e => {
+    if (!hasImg()) return;
+    if (e.target.closest && e.target.closest('#selBar,#btnZoomReset,#busy')) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {
+      const [a, b] = Array.from(pts.values());
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: view.s,
+                mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: view.x, y: view.y };
+      pan = null;
+      // 取消单指拖动，选框停在第二指落下前的位置
+      dragInfo = null; tfDrag = null; activePointerId = null;
+      if (strokeCtx) finishStroke();
+      if (selDraft) { selDraft = null; drawOverlay(); }
+    } else if (pts.size === 1 && mode === 'browse' && view.s > 1) {
+      pan = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+    }
+    if (e.pointerType === 'touch') {
+      const now = Date.now();
+      if (now - lastTap < 320 && pts.size === 1 && mode === 'browse') resetView();
+      lastTap = now;
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pts.size >= 2) {
+      const [a, b] = Array.from(pts.values());
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      view.x = pinch.x; view.y = pinch.y; view.s = pinch.s;
+      zoomAt(mx, my, pinch.s * (pinch.d ? d / pinch.d : 1));
+      view.x += mx - pinch.mx; view.y += my - pinch.my;
+      if (view.s === 1) { view.x = 0; view.y = 0; }
+      applyView();
+    } else if (pan && e.pointerId === pan.id) {
+      view.x = pan.vx + (e.clientX - pan.x);
+      view.y = pan.vy + (e.clientY - pan.y);
+      applyView();
+    }
+  });
+  const end = e => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (pan && e.pointerId === pan.id) pan = null;
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  stage.addEventListener('wheel', e => {
+    if (!hasImg()) return;
+    e.preventDefault();
+    zoomAt(e.clientX, e.clientY, view.s * Math.exp(-e.deltaY * 0.0016));
+  }, { passive: false });
+  const zbtn = $('#btnZoomReset');
+  if (zbtn) zbtn.addEventListener('click', resetView);
+  window.MTView = { get: () => ({ ...view }), reset: resetView, zoomAt };
+})();
 $('#btnTransform').addEventListener('click', enterTransformMode);
 
 /* 选区草稿落定：矩形/椭圆按拖拽覆盖的像素范围（[floor(min), floor(max)+1)），套索直接交点列 */
@@ -986,7 +1090,7 @@ function applyBackground(bg) {
   if (bg.type === 'blur') {
     const src = (lastCutSource && lastCutSource.width === size.w && lastCutSource.height === size.h)
       ? lastCutSource : editor.renderFullCanvas();
-    blurCanvas = editor.applyStateToCanvas(src, { filter: 'gaussianBlur', filterParams: { radius: Math.max(4, Math.round(Math.min(size.w, size.h) * .02)) } });
+    blurCanvas = editor.applyStateToCanvas(src, { filter: 'gaussianBlur', filterParams: { radius: Math.max(10, Math.round(Math.min(size.w, size.h) * .045)) } });
   }
   const bgCanvas = window.MTNLEdit.renderBackground(bg, size.w, size.h, blurCanvas);
   const softened = window.MTNLEdit.softenAlpha(editor.renderActiveLayerCanvas());
@@ -1032,13 +1136,13 @@ function nlDescribe() {
   box.innerHTML = html;
 }
 $('#nlInput').addEventListener('input', nlDescribe);
-$('#btnNLGo').addEventListener('click', () => {
+$('#btnNLGo').addEventListener('click', async () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (!nlParsed) nlDescribe();
   const r = nlParsed;
   if (!r || (!r.ops.length && !r.unsupported.length)) { setStatus('没听懂这句，看看下面的示例换个说法'); return; }
   if (!r.ops.length) { setStatus('这些暂时做不了：' + r.unsupported.join('、')); return; }
-  const res = window.MTNLEdit.apply(editor, r);
+  const res = await withBusy('一句话修图中…', () => window.MTNLEdit.apply(editor, r));
   let msg = '一句话修图完成：执行了 ' + res.done + ' 项';
   if (res.skipped) msg += '；有 ' + res.skipped + ' 组区域调整需要像素图层，已跳过';
   if (r.unsupported.length) msg += '；做不了的：' + r.unsupported.join('、');
@@ -1406,6 +1510,8 @@ function sliderRowEl(label, min, max, step, value, onInput, onChange) {
     for (const d of f.params) {
       const v = (prev.id === f.id && prev.params && typeof prev.params[d.key] === 'number') ? prev.params[d.key] : d.def;
       cur[d.key] = Math.min(d.max, Math.max(d.min, v));
+      // 加噪/云彩每次打开换新种子（滑杆可再改），不再永远同一张噪声图
+      if (d.key === 'seed') cur[d.key] = 1 + Math.floor(Math.random() * 99999);
     }
     dlgCtx = { f, prev, cur };
     $('#filterDlgTitle').textContent = f.name + ' 参数';
@@ -2074,12 +2180,34 @@ const BLEND_MODES = [
     paint();
     dlgEl.hidden = false;
   }
+  function fullFrameWarning(draft) {
+    // 投影/外发光/外描边画在图层形状之外：满幅不透明照片层没有「之外」，效果必然看不见——明说，不假成功
+    const ext = [];
+    if (draft.dropShadow && draft.dropShadow.on) ext.push('投影');
+    if (draft.outerGlow && draft.outerGlow.on) ext.push('外发光');
+    if (draft.stroke && draft.stroke.on && draft.stroke.position === 'outside') ext.push('外部描边');
+    if (!ext.length) return '';
+    try {
+      const metas = editor.getLayers(); const meta = metas[editor.getActiveLayerIndex()];
+      const src = meta && editor.getLayerCanvas(meta.id);
+      if (!src) return '';
+      const c = document.createElement('canvas'); c.width = 48; c.height = 48;
+      const x = c.getContext('2d'); x.drawImage(src, 0, 0, 48, 48);
+      const d = x.getImageData(0, 0, 48, 48).data;
+      let opaque = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 250) opaque++;
+      if (opaque / (48 * 48) > 0.985)
+        return '；提醒：当前层是满幅不透明照片，' + ext.join('/') + '落在画面之外看不见——先把主体抠出来/缩小图层，或改用内阴影/内发光/内部描边';
+    } catch (e) { /* 忽略 */ }
+    return '';
+  }
   function close(apply) {
     if (!ctx) { dlgEl.hidden = true; return; }
     const prev = ctx.prev;
+    const warn = apply ? fullFrameWarning(ctx.draft) : '';
     ctx = null;
     dlgEl.hidden = true;
-    if (apply) { checkpoint('图层样式'); afterOp('已应用图层样式'); }
+    if (apply) { checkpoint('图层样式'); afterOp('已应用图层样式' + warn); }
     else { try { editor.setLayerStyleLive(prev); } catch (e) { /* 忽略 */ } refresh(); }
   }
   btn.addEventListener('click', open);
@@ -2601,7 +2729,8 @@ $('#btnRecipeSave').addEventListener('click', () => {
   if (!recipe) { setStatus('保存配方失败'); return; }
   const name = expDefaultName() + '.meowtu-recipe';
   downloadBlob(new Blob([JSON.stringify(recipe)], { type: 'application/json' }), name);
-  setStatus('已保存配方 ' + name + '（共 ' + recipe.layers.length + ' 层状态）');
+  const maskN = recipe.layers.filter(l => l.mask).length;
+  setStatus('已保存配方 ' + name + '（共 ' + recipe.layers.length + ' 层状态' + (maskN ? '，含 ' + maskN + ' 个蒙版' : '') + '）');
 });
 let recipeInputMode = 'apply';   // 'apply' 套到当前图 | 'batch' 先收配方再选图
 let batchRecipe = null;
@@ -2634,11 +2763,14 @@ $('#recipeInput').addEventListener('change', async e => {
     $('#batchInput').click();
     return;
   }
-  const ok = await call(() => editor.applyRecipe(recipe), '应用配方失败');
+  let applied = null;
+  const ok = await call(async () => { applied = await editor.applyRecipe(recipe); return applied; }, '应用配方失败');
   if (ok) {
     bumpChange();
     const metas = editor.getLayers();
     setStatus('已应用配方（套了 ' + Math.min(recipe.layers.length, metas.length) + ' 层' +
+      (applied && applied.masks ? '，含 ' + applied.masks + ' 个图层蒙版' : '') +
+      (applied && applied.legacyMasks ? '；这是旧配方，不含蒙版，当前蒙版未改动' : '') +
       (recipe.layers.length > metas.length ? '；配方共 ' + recipe.layers.length + ' 层，多出的已忽略' : '') + '）');
     refresh();
   }
@@ -2654,7 +2786,7 @@ $('#batchInput').addEventListener('change', async e => {
       const cv = await fileToCanvas(f);
       const ed2 = window.MT.createEditor(document.createElement('canvas'));
       ed2.loadCanvas(cv);
-      ed2.applyRecipe(batchRecipe);
+      await ed2.applyRecipe(batchRecipe);
       const blob = await ed2.exportBlob({ format: 'png' });
       downloadBlob(blob, f.name.replace(/\.[^.]+$/, '') + '-配方.png');
       done++;
@@ -2745,10 +2877,10 @@ const compareView = $('#compareView');
 function showCompare() {
   if (!origURL || !hasImg()) return;
   const cr = editorCanvas.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
-  compareView.style.left = (cr.left - wr.left) + 'px';
-  compareView.style.top = (cr.top - wr.top) + 'px';
-  compareView.style.width = cr.width + 'px';
-  compareView.style.height = cr.height + 'px';
+  compareView.style.left = ((cr.left - wr.left) / view.s) + 'px';
+  compareView.style.top = ((cr.top - wr.top) / view.s) + 'px';
+  compareView.style.width = (cr.width / view.s) + 'px';
+  compareView.style.height = (cr.height / view.s) + 'px';
   if (compareView.getAttribute('src') !== origURL) compareView.src = origURL;
   compareView.classList.add('on');
 }
@@ -2812,21 +2944,27 @@ refresh();
 if (editor) setStatus('就绪');
 
 /* ================================================================
-   展示打磨（新增，全部走新控件 + 既有公开路径，不改引擎语义）
-   ① 展示样片菜单 ② before/after 对比滑杆 ③ 一键演示
+   展示打磨：① 真实摄影样片菜单 ② before/after 对比滑杆
    ================================================================ */
 
-/* ---------- ① 展示样片：MTSamples 程序绘制，载入走 editor.loadCanvas ---------- */
+/* ---------- ① 展示样片：真实摄影（内嵌文件），载入走 editor.loadCanvas ---------- */
 async function loadSampleArt(id, skipConfirm) {
   if (!editor || !window.MTSamples) { setStatus('样片模块未就绪'); return false; }
   if (!skipConfirm && isDirty() && !await confirmDiscard()) { setStatus('已取消'); return false; }
-  const c = window.MTSamples.make(id);
+  setStatus('正在打开样片…');
+  let c = null;
+  try { c = await window.MTSamples.load(); }
+  catch (e) { setStatus('样片载入失败：' + (e && e.message ? e.message : '未知错误')); return false; }
   if (!c) return false;
-  const ok = await call(() => editor.loadCanvas(c), '样片载入失败');
+  // 每次给引擎一份拷贝，样片缓存不被编辑污染
+  const copy = document.createElement('canvas');
+  copy.width = c.width; copy.height = c.height;
+  copy.getContext('2d').drawImage(c, 0, 0);
+  const ok = await call(() => editor.loadCanvas(copy), '样片载入失败');
   if (ok) {
-    sourceFormat = null; sourceBytes = 0;
-    const meta = window.MTSamples.list.find(s => s.id === id);
-    setStatus('已载入展示样片：' + (meta ? meta.name : id));
+    sourceFormat = 'jpeg'; sourceBytes = 0;
+    const meta = window.MTSamples.list.find(s => s.id === id) || window.MTSamples.list[0];
+    setStatus('已载入样片：' + (meta ? meta.name : id) + (meta && meta.credit ? '（' + meta.credit + '）' : ''));
     exitSelectMode();
     snapshotFromCanvas();
     exportedCounter = changeCounter;
@@ -2852,9 +2990,8 @@ async function loadSampleArt(id, skipConfirm) {
     menu.appendChild(b);
     return b;
   };
-  addItem('经典示例图', null, () => loadSample());
   for (const s of window.MTSamples.list) {
-    const b = addItem('样片 · ' + s.name, null, () => loadSampleArt(s.id, false));
+    const b = addItem('样片 · ' + s.name + (s.credit ? '（' + s.credit + '）' : ''), null, () => loadSampleArt(s.id, false));
     b.dataset.sample = s.id;
     b.dataset.thumbPending = '1';
   }
@@ -2866,12 +3003,10 @@ async function loadSampleArt(id, skipConfirm) {
     if (!thumbsDone) {           // 缩略图懒画一次：用样片原图缩小
       thumbsDone = true;
       menu.querySelectorAll('[data-thumb-pending]').forEach(b => {
-        const c = window.MTSamples.make(b.dataset.sample);
-        if (!c) return;
-        const t = document.createElement('canvas');
-        t.width = 168; t.height = 112;
-        t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
-        b.insertBefore(t, b.firstChild);
+        const im = document.createElement('img');
+        im.src = window.MTSamples.src; im.alt = '';
+        im.className = 'sample-thumb';
+        b.insertBefore(im, b.firstChild);
         delete b.dataset.thumbPending;
       });
     }
@@ -2945,102 +3080,35 @@ if (editor && typeof editor.on === 'function') {
 window.addEventListener('resize', drawCompare);
 window.MTCompare = { setPos: setComparePos, pos: () => cmpPos, on: () => cmpOn, set: setCompare };
 
-/* ---------- ③ 一键演示：预设脚本走真实按钮/API 路径，每步字幕说明，可随时停 ---------- */
-let demo = null;   // { stop:bool, step:int }
-const demoSleep = ms => new Promise(r => setTimeout(r, ms));
-async function demoWait(ms) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) {
-    if (!demo || demo.stop) throw new Error('demo-stop');
-    await demoSleep(120);
-  }
-}
-async function demoWaitFor(fn, timeout, what) {
-  const t0 = Date.now();
-  while (!fn()) {
-    if (!demo || demo.stop) throw new Error('demo-stop');
-    if (Date.now() - t0 > timeout) throw new Error('演示等待超时：' + what);
-    await demoSleep(150);
-  }
-}
-function sayNl(text) {
-  switchTab('smart');
-  const inp = $('#nlInput');
-  inp.value = text;
-  inp.dispatchEvent(new Event('input', { bubbles: true }));
-}
-const DEMO_STEPS = [
-  { cap: '第 1 步：载入「风景」展示样片（程序绘制：天空、远山、湖面、草地）', run: async () => { await loadSampleArt('landscape', true); } },
-  { cap: '第 2 步：一句话修图 ——「让天空更蓝，照片更有电影感」，本机解析、按区域执行', run: async () => {
-      sayNl('让天空更蓝，照片更有电影感'); await demoWait(700); $('#btnNLGo').click(); } },
-  { cap: '第 3 步：再套一层电影调色 LUT「青橙」（悬停可预览、点选即生效）', run: async () => {
-      switchTab('filters'); await demoWait(400);
-      const cell = $('.lut-cell[data-lut="tealOrange"]'); if (cell) cell.click(); } },
-  { cap: '第 4 步：换「人像」样片 —— 肤色人物 + 影棚背景', run: async () => { await loadSampleArt('portrait', true); } },
-  { cap: '第 5 步：一句话 ——「背景虚化，人物亮一点」，背景和人像分开处理', run: async () => {
-      sayNl('背景虚化，人物亮一点'); await demoWait(700); $('#btnNLGo').click(); } },
-  { cap: '第 6 步：框选抠图（GrabCut），再一键换上「蓝天白云」背景', run: async () => {
-      switchTab('cutout'); $('#btnCutMode').click(); await demoWait(500);
-      const s = imgSize(); if (!s) throw new Error('无人像样片');
-      selection = clampSel({ x: s.w * 0.27, y: s.h * 0.06, w: s.w * 0.46, h: s.h * 0.92 });
-      drawOverlay();
-      await demoWait(600);
-      $('#selOk').click();
-      await demoWaitFor(() => $('#busy').hidden, 30000, '抠图');
-      await demoWait(500);
-      const bg = $('#bgGrid [data-bg="sceneSky"]'); if (bg) bg.click(); } },
-  { cap: '第 7 步：新建图层写上「喵图 MeowTu」，再给文字层加投影', run: async () => {
-      switchTab('layers'); $('#btnLayerAdd').click(); await demoWait(500);
-      switchTab('text');
-      $('#inText').value = '喵图 MeowTu';
-      $('#inTextSize').value = 76;
-      $('#inTextColor').value = '#ffffff';
-      $('#chkTextBold').checked = true;
-      $('#btnAddText').click(); await demoWait(400);
-      $('#btnCommitTexts').click();
-      await demoWaitFor(() => !$('#textList').children.length, 8000, '文字应用');
-      switchTab('layers'); $('#btnLayerStyle').click(); await demoWait(600);
-      const grp = Array.from($('#styleDlgBody').querySelectorAll('.adj-group'))
-        .find(gr => gr.querySelector('.adj-head span') && gr.querySelector('.adj-head span').textContent === '投影');
-      if (!grp) throw new Error('样式对话框没有投影项');
-      const cb = grp.querySelector('.adj-head input[type="checkbox"]');
-      if (cb && !cb.checked) cb.click();
-      await demoWait(600);
-      $('#sdApply').click(); } },
-  { cap: '第 8 步：打开导出对话框收尾 —— 格式、质量、缩放、体积预估一目了然', run: async () => {
-      $('#btnExportDlg').click(); await demoWait(400); } },
-];
-async function startDemo() {
-  if (demo && !demo.stop) return;
-  if (!editor) { setStatus('编辑引擎未就绪'); return; }
-  demo = { stop: false, step: -1 };
-  $('#demoBar').hidden = false;
-  $('#btnDemo').disabled = true;
-  try {
-    for (let i = 0; i < DEMO_STEPS.length; i++) {
-      demo.step = i;
-      $('#demoCaption').textContent = DEMO_STEPS[i].cap;
-      await demoWait(650);
-      await DEMO_STEPS[i].run();
-      await demoWait(2000);
+window.MTSampleArt = { load: loadSampleArt };
+
+/* 面板收起/展开（手机）：收起后画布占满，点把手或任意标签恢复 */
+(function panelToggle() {
+  const panel = $('#panel'), btn = $('#panelToggle');
+  if (!panel || !btn) return;
+  btn.addEventListener('click', () => {
+    const collapsed = panel.classList.toggle('collapsed');
+    $('#panelToggleText').textContent = collapsed ? '展开面板' : '收起面板';
+    setTimeout(fitDisplay, 60);
+  });
+  $$('.tab').forEach(t => t.addEventListener('click', () => {
+    if (panel.classList.contains('collapsed')) {
+      panel.classList.remove('collapsed');
+      $('#panelToggleText').textContent = '收起面板';
+      setTimeout(fitDisplay, 60);
     }
-    demo.step = DEMO_STEPS.length;
-    $('#demoCaption').textContent = '演示完成：一句话修图、LUT 调色、区域虚化、抠图换背景、文字层投影、导出 —— 全程真实功能';
-    setStatus('一键演示完成');
-    await demoSleep(3200);
-  } catch (e) {
-    if (!e || e.message !== 'demo-stop') setStatus('演示中断：' + (e && e.message ? e.message : '未知错误'));
-    else setStatus('演示已停止');
-  }
-  $('#demoBar').hidden = true;
-  $('#btnDemo').disabled = false;
-  demo = null;
-}
-function stopDemo() { if (demo) demo.stop = true; }
-$('#btnDemo').addEventListener('click', startDemo);
-$('#btnDemoStop').addEventListener('click', stopDemo);
-window.MTDemo = {
-  start: startDemo, stop: stopDemo,
-  info: () => ({ running: !!demo, step: demo ? demo.step : -1, caption: $('#demoCaption').textContent }),
-  loadSampleArt,
-};
+  }));
+})();
+
+/* 顶栏横滚提示：还有内容在右边时显示渐隐 + 箭头，不再藏着掖着 */
+(function topScrollHint() {
+  const bar = $('.top-actions');
+  if (!bar) return;
+  const update = () => {
+    const more = bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 8;
+    bar.classList.toggle('can-scroll', more);
+  };
+  bar.addEventListener('scroll', update, { passive: true });
+  window.addEventListener('resize', update);
+  setTimeout(update, 100);
+})();

@@ -1,0 +1,3 @@
+内置样片 assets/sample-sunset.jpg
+摄影：Johannes Plenio，来源 Pexels。
+原图 5632×4096，缩至 1920×1396 后随网页版内嵌分发，不外链。

@@ -48,6 +48,11 @@ public class SmartPanel extends JPanel {
         JButton parseBtn = new JButton("解析");
         parseBtn.addActionListener(e -> doParse());
         input.addActionListener(e -> doParse());
+        input.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { lastParsed = null; }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { lastParsed = null; }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { lastParsed = null; }
+        });
         inputRow.add(input, BorderLayout.CENTER);
         inputRow.add(parseBtn, BorderLayout.EAST);
         top.add(inputRow, BorderLayout.CENTER);
@@ -108,11 +113,15 @@ public class SmartPanel extends JPanel {
 
     private void doExecute() {
         if (!editor.hasImage()) { frame.setStatus("先打开一张图片"); return; }
-        if (lastParsed == null) doParse();
-        if (lastParsed == null || (lastParsed.ops.isEmpty() && lastParsed.unsupported.isEmpty())) {
-            frame.setStatus("没有可执行的指令");
+        doParse(); // 永远按当前输入框的句子执行，不执行旧句子
+        if (lastParsed == null || lastParsed.ops.isEmpty()) {
+            if (lastParsed != null && !lastParsed.unsupported.isEmpty())
+                frame.setStatus("这些暂时还做不到：" + String.join("、", lastParsed.unsupported) + "（未执行任何修改）");
+            else frame.setStatus("没有可执行的指令，换个说法试试");
             return;
         }
+        String skipped = lastParsed.unsupported.isEmpty() ? ""
+                : "（其中 " + String.join("、", lastParsed.unsupported) + " 暂不支持，已跳过）";
         NlEdit.Plan plan = NlEdit.plan(lastParsed);
         boolean regional = !plan.jobs.isEmpty();
         if (!regional) {
@@ -127,17 +136,17 @@ public class SmartPanel extends JPanel {
                 if (plan.filter.params != null && !plan.filter.params.isEmpty()) editor.setFilterParams(plan.filter.id, plan.filter.params);
                 else editor.setFilter(plan.filter.id, 1.0);
             }
-            frame.refreshView();
-            frame.checkpoint();
-            frame.setStatus("一句话修图已执行（参数可继续微调，可撤销）");
+            frame.afterLayerChange();
+            frame.checkpoint("一句话修图");
+            frame.setStatus("一句话修图已执行（参数可继续微调，可撤销）" + skipped);
         } else {
             // 带区域效果：烘焙活动层当前效果后执行（一步可撤销）
             BufferedImage src = editor.renderActiveLayerCanvas();
             if (src == null) { frame.setStatus("活动层是调整层，区域修图请先选中像素图层"); return; }
             BufferedImage out = NlEdit.apply(src, lastParsed);
-            editor.commitImage(out);
+            editor.commitImage(out, "一句话修图");
             frame.afterLayerChange();
-            frame.setStatus("一句话修图已执行（区域效果已烘焙到活动层，可撤销）");
+            frame.setStatus("一句话修图已执行（区域效果已烘焙到活动层，可撤销）" + skipped);
         }
     }
 

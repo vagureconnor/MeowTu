@@ -43,11 +43,19 @@ public class TextObject {
         return new Font(fontName, style, size);
     }
 
-    /** 在给定 Graphics 上测得的包围盒（图像坐标）。 */
+    /** 多行拆分（\n 分行，空行保留行高）。 */
+    public String[] lines() {
+        return (text == null ? "" : text).split("\n", -1);
+    }
+
+    /** 包围盒（图像坐标，左上角与 render 的左上角一致，多行取最宽行×总行高）。 */
     public Rectangle2D bounds(Graphics2D g) {
-        FontRenderContext frc = g.getFontRenderContext();
-        Rectangle2D r = font().getStringBounds(text == null || text.isEmpty() ? " " : text, frc);
-        return new Rectangle2D.Double(x, y, r.getWidth(), r.getHeight());
+        Font f = font();
+        FontMetrics fm = g.getFontMetrics(f);
+        double w = 0;
+        for (String line : lines()) w = Math.max(w, fm.stringWidth(line.isEmpty() ? " " : line));
+        double h = fm.getHeight() * Math.max(1, lines().length);
+        return new Rectangle2D.Double(x, y, Math.max(w, size * 0.5), h);
     }
 
     public void render(Graphics2D g) {
@@ -55,16 +63,21 @@ public class TextObject {
         Font f = font();
         g.setFont(f);
         FontMetrics fm = g.getFontMetrics(f);
-        float bx = (float) x, by = (float) (y + fm.getAscent());
-        if (outline) {
-            g.setColor(new Color(0, 0, 0, 160));
-            float d = Math.max(1f, size / 18f);
-            g.drawString(text, bx - d, by);
-            g.drawString(text, bx + d, by);
-            g.drawString(text, bx, by - d);
-            g.drawString(text, bx, by + d);
+        float bx = (float) x;
+        float d = Math.max(1f, size / 18f);
+        String[] ls = lines();
+        for (int i = 0; i < ls.length; i++) {
+            if (ls[i].isEmpty()) continue;
+            float by = (float) (y + fm.getAscent() + i * fm.getHeight());
+            if (outline) {
+                g.setColor(new Color(0, 0, 0, 160));
+                g.drawString(ls[i], bx - d, by);
+                g.drawString(ls[i], bx + d, by);
+                g.drawString(ls[i], bx, by - d);
+                g.drawString(ls[i], bx, by + d);
+            }
+            g.setColor(color);
+            g.drawString(ls[i], bx, by);
         }
-        g.setColor(color);
-        g.drawString(text, bx, by);
     }
 }

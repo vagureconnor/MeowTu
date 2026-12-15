@@ -16,6 +16,20 @@ public class AdjustParams {
     public double clarity;     // -100..100
     public double sharpen;     // 0..100
 
+    /** 钳制到滑杆合法范围（智能优化/NL 等自动增量叠加后防超限振荡）。 */
+    public void clampAll() {
+        exposure = clamp(exposure, -3, 3);
+        brightness = clamp(brightness, -100, 100); contrast = clamp(contrast, -100, 100);
+        temperature = clamp(temperature, -100, 100); tint = clamp(tint, -100, 100);
+        saturation = clamp(saturation, -100, 100); vibrance = clamp(vibrance, -100, 100);
+        highlights = clamp(highlights, -100, 100); shadows = clamp(shadows, -100, 100);
+        whites = clamp(whites, -100, 100); blacks = clamp(blacks, -100, 100);
+        clarity = clamp(clarity, -100, 100); sharpen = clamp(sharpen, 0, 100);
+    }
+    private static double clamp(double v, double lo, double hi) {
+        return Double.isNaN(v) ? 0 : Math.max(lo, Math.min(hi, v));
+    }
+
     public void reset() {
         exposure = brightness = contrast = temperature = tint = 0;
         saturation = vibrance = highlights = shadows = whites = blacks = 0;

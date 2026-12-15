@@ -22,11 +22,11 @@
         <svg viewBox="0 0 24 24"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h4l2 2.5h7A2.5 2.5 0 0 1 21 11v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M3 10.5h18"/></svg>
         <span>打开</span>
       </button>
-      <button id="btnSample" class="tbtn" title="生成一张测试图">
+      <button id="btnSample" class="tbtn" title="打开真实摄影样片（Johannes Plenio / Pexels）">
         <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 18.5 10 13l3.5 3.5L17 13l3.5 4"/></svg>
         <span>示例图</span>
       </button>
-      <button id="btnSampleMenu" class="tbtn icon-only" title="展示样片：风景 / 人像 / 静物">
+      <button id="btnSampleMenu" class="tbtn icon-only" title="展示样片">
         <svg viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></svg>
       </button>
       <button id="btnUndo" class="tbtn icon-only" title="撤销 (Ctrl+Z)" disabled>
@@ -98,7 +98,7 @@
       <div id="dropzone">
         <svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 18.5 10 13l3.5 3.5L17 13l3.5 4"/><path d="M12 2v3M10.2 3.8 12 2l1.8 1.8"/></svg>
         <p class="dz-title">把图片拖到这里</p>
-        <p class="dz-sub">或点「打开」选文件，也可以 Ctrl/Cmd+V 直接粘贴截图</p>
+        <p class="dz-sub">或点「打开」选文件，也可以 Ctrl/Cmd+V 直接粘贴截图；点「示例图」看真实摄影样片</p>
       </div>
 
       <!-- 选框模式（裁剪/抠图）浮动确认条 -->
@@ -119,15 +119,12 @@
         <p id="busyText">处理中…</p>
       </div>
 
-      <!-- 一键演示字幕条 -->
-      <div id="demoBar" hidden>
-        <span id="demoCaption"></span>
-        <button id="btnDemoStop" class="mini-btn">停止演示</button>
-      </div>
+      <button id="btnZoomReset" class="mini-btn" hidden>复位缩放</button>
     </section>
 
     <!-- 右侧 / 底部面板 -->
     <aside id="panel">
+      <button id="panelToggle" aria-label="收起或展开面板"><span class="pt-grip"></span><span id="panelToggleText">收起面板</span></button>
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="adjust">调节</button>
         <button class="tab" data-tab="filters">滤镜</button>
@@ -352,8 +349,6 @@
 
         <!-- 智能：一句话修图 -->
         <section class="page" data-page="smart">
-          <button id="btnDemo" class="block-btn primary">一键演示（约 60 秒）</button>
-          <p class="hint">自动走一遍：一句话修图 → 电影 LUT → 人像虚化 → 抠图换背景 → 文字层投影 → 导出，随时可停。</p>
           <div class="group-title">一句话修图</div>
           <p class="desc">用一句话说想怎么改，例如「让天空更蓝」「照片太暗了」「背景虚化，人物亮一点」。全部在本机解析执行，不联网。</p>
           <textarea id="nlInput" rows="3" placeholder="例如：让天空更蓝，人像亮一点，背景虚化"></textarea>
@@ -361,7 +356,7 @@
           <div class="group-title">我理解为</div>
           <div id="nlRead" class="nl-read"><p class="hint">输入后这里会先列出我理解的动作，点「执行修图」才真正改图。</p></div>
           <div class="group-title">修图配方</div>
-          <p class="desc">把当前各图层的编辑状态（不含图片本身）存成配方文件，之后一键套到别的照片上，或批量套到一批照片。</p>
+          <p class="desc">把当前各图层的编辑状态（含图层蒙版，不含图片本身）存成配方文件，之后一键套到别的照片上，或批量套到一批照片。蒙版会按目标图尺寸缩放。</p>
           <div class="btn-grid">
             <button id="btnRecipeSave" class="cell-btn">保存配方</button>
             <button id="btnRecipeApply" class="cell-btn">应用配方</button>
@@ -396,7 +391,6 @@
   <!-- ===== 状态栏 ===== -->
   <footer id="statusbar">
     <span id="statusText">就绪</span>
-    <a href="java.html" style="color:#8a94a6;text-decoration:none;white-space:nowrap" title="在浏览器里运行 Java 原版（加载较慢）">Java 原版</a>
     <span id="sizeInfo"></span>
   </footer>
 </div>

@@ -60,11 +60,16 @@ public final class Geometry {
 
     /** 任意角度旋转（度，顺时针为正），画布自动扩展，背景透明。 */
     public static BufferedImage rotate(BufferedImage src, double degrees) {
+        double norm = ((degrees % 360) + 360) % 360;
+        if (Math.abs(norm) < 1e-9 || Math.abs(norm - 360) < 1e-9) return Img.copy(src);
+        if (Math.abs(norm - 90) < 1e-9) return rotate90(src, true);
+        if (Math.abs(norm - 180) < 1e-9) return flipV(flipH(src));
+        if (Math.abs(norm - 270) < 1e-9) return rotate90(src, false);
         double rad = Math.toRadians(degrees);
         double cos = Math.cos(rad), sin = Math.sin(rad);
         int w = src.getWidth(), h = src.getHeight();
-        int w2 = (int) Math.ceil(Math.abs(w * cos) + Math.abs(h * sin));
-        int h2 = (int) Math.ceil(Math.abs(w * sin) + Math.abs(h * cos));
+        int w2 = (int) Math.ceil(Math.abs(w * cos) + Math.abs(h * sin) - 1e-9);
+        int h2 = (int) Math.ceil(Math.abs(w * sin) + Math.abs(h * cos) - 1e-9);
         double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0;
         double cx2 = (w2 - 1) / 2.0, cy2 = (h2 - 1) / 2.0;
         return remap(src, w2, h2, (dx, dy, out) -> {
@@ -106,8 +111,9 @@ public final class Geometry {
     public static BufferedImage perspective(BufferedImage src, Point2D[] quad) {
         double wTop = quad[0].distance(quad[1]), wBot = quad[3].distance(quad[2]);
         double hLeft = quad[0].distance(quad[3]), hRight = quad[1].distance(quad[2]);
-        int w2 = Math.max(8, (int) Math.round(Math.max(wTop, wBot)));
-        int h2 = Math.max(8, (int) Math.round(Math.max(hLeft, hRight)));
+        // 角点是像素中心：跨度为 dist 时像素数是 dist+1（全幅恒等四边形不得少 1px）
+        int w2 = Math.max(8, (int) Math.round(Math.max(wTop, wBot)) + 1);
+        int h2 = Math.max(8, (int) Math.round(Math.max(hLeft, hRight)) + 1);
         Point2D[] dst = { new Point2D.Double(0, 0), new Point2D.Double(w2 - 1, 0),
                 new Point2D.Double(w2 - 1, h2 - 1), new Point2D.Double(0, h2 - 1) };
         double[][] H = homography(dst, quad); // 目标 -> 源
@@ -146,18 +152,34 @@ public final class Geometry {
                 {A[6][8], A[7][8], 1}};
     }
 
-    /** 镜头畸变：k>0 桶形，k<0 枕形，k 范围约 -1..1。 */
+    /** 镜头畸变：k>0 桶形（中心放大、边缘收进画面），k<0 枕形，k 钳制 -1..1。
+     *  半径按半对角线归一（角点 rn2=1），采样因子有界，负值不再把大半画面采到界外。 */
     public static BufferedImage lensDistort(BufferedImage src, double k) {
         int w = src.getWidth(), h = src.getHeight();
         double cx = (w - 1) / 2.0, cy = (h - 1) / 2.0;
-        double scale = Math.min(cx, cy);
+        double kk = Math.max(-1, Math.min(1, k));
+        double diag2 = Math.max(1, cx * cx + cy * cy);
         return remap(src, w, h, (dx, dy, out) -> {
-            double nx = (dx - cx) / scale, ny = (dy - cy) / scale;
-            double r2 = nx * nx + ny * ny;
-            double f = 1 + k * 0.42 * r2;
-            out[0] = cx + (dx - cx) / f;
-            out[1] = cy + (dy - cy) / f;
+            double ex = dx - cx, ey = dy - cy;
+            double rn2 = (ex * ex + ey * ey) / diag2;
+            double f = 1 - kk * 0.22 * rn2; // k>0 边缘向内采样（无透明）；k<0 边缘向外采样（仅角部少量透明）
+            out[0] = cx + ex * f;
+            out[1] = cy + ey * f;
         });
+    }
+
+    /** 透视矫正后某源图点落点（文字锚点跟随用）。 */
+    public static Point2D perspectivePoint(Point2D[] quad, Point2D p, int srcW, int srcH) {
+        double wTop = quad[0].distance(quad[1]), wBot = quad[3].distance(quad[2]);
+        double hLeft = quad[0].distance(quad[3]), hRight = quad[1].distance(quad[2]);
+        int w2 = Math.max(8, (int) Math.round(Math.max(wTop, wBot)) + 1);
+        int h2 = Math.max(8, (int) Math.round(Math.max(hLeft, hRight)) + 1);
+        Point2D[] dst = { new Point2D.Double(0, 0), new Point2D.Double(w2 - 1, 0),
+                new Point2D.Double(w2 - 1, h2 - 1), new Point2D.Double(0, h2 - 1) };
+        double[][] H = homography(quad, dst);
+        double den = H[2][0] * p.getX() + H[2][1] * p.getY() + H[2][2];
+        return new Point2D.Double((H[0][0] * p.getX() + H[0][1] * p.getY() + H[0][2]) / den,
+                (H[1][0] * p.getX() + H[1][1] * p.getY() + H[1][2]) / den);
     }
 
     /** 波浪扭曲：amp 振幅(px)，period 波长(px)，vertical=true 时波纹沿竖直方向传播。 */

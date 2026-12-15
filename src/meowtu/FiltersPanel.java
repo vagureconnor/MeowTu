@@ -23,6 +23,16 @@ public class FiltersPanel extends JPanel {
     private final FlatWidgets.SliderRow strength;
     private final JButton noneBtn = new JButton("无滤镜");
     private final Map<String, Icon> thumbs = new HashMap<>();
+    private final JLabel currentLabel = new JLabel("");
+    private final JButton paramBtn = new JButton("参数滤镜…（19 个带参数）");
+
+    private static final Map<String, String> PARAM_NAMES = Map.ofEntries(
+            Map.entry("radius", "半径"), Map.entry("distance", "距离"), Map.entry("angle", "角度"),
+            Map.entry("amount", "数量"), Map.entry("threshold", "阈值"), Map.entry("monochrome", "单色(0/1)"),
+            Map.entry("amplitude", "振幅"), Map.entry("wavelength", "波长"), Map.entry("direction", "方向(0右/1左)"),
+            Map.entry("strength", "强度"), Map.entry("scale", "尺度"), Map.entry("contrast", "对比度"),
+            Map.entry("brightness", "亮度"), Map.entry("posX", "光源横位置%"), Map.entry("posY", "光源纵位置%"),
+            Map.entry("map", "色带编号"), Map.entry("levels", "色阶数"), Map.entry("level", "阈值电平"));
     private BufferedImage thumbSource;
     private boolean syncing;   // 程序回填选中态/滑杆时屏蔽监听器，避免反馈回路
 
@@ -57,9 +67,14 @@ public class FiltersPanel extends JPanel {
         });
         bottom.add(strength, BorderLayout.NORTH);
         noneBtn.addActionListener(e -> frame.clearFilter());
-        JButton paramBtn = new JButton("参数滤镜…（19 个带参数）");
         paramBtn.addActionListener(e -> openParamDialog());
-        bottom.add(paramBtn, BorderLayout.CENTER);
+        JPanel paramWrap = new JPanel(new BorderLayout(0, 2));
+        paramWrap.setOpaque(false);
+        currentLabel.setForeground(meowtu.flatui.FlatTheme.ACCENT);
+        currentLabel.setFont(currentLabel.getFont().deriveFont(11f));
+        paramWrap.add(currentLabel, BorderLayout.NORTH);
+        paramWrap.add(paramBtn, BorderLayout.CENTER);
+        bottom.add(paramWrap, BorderLayout.CENTER);
         JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         row.setOpaque(false);
         row.add(noneBtn);
@@ -84,17 +99,26 @@ public class FiltersPanel extends JPanel {
         JPanel sliders = new JPanel();
         sliders.setLayout(new BoxLayout(sliders, BoxLayout.Y_AXIS));
         java.util.Map<String, FlatWidgets.SliderRow> rows = new HashMap<>();
+        // 回填：当前正是参数滤镜时，打开对话框就停在它上面、滑杆是它现在的数值
+        Editor.Layer active = frame.editor().activeLayer();
+        if (active != null && meowtu.filters.FiltersX.byId(active.filter) != null) {
+            for (int i = 0; i < defs.size(); i++) if (defs.get(i).id.equals(active.filter)) box.setSelectedIndex(i);
+        }
         Runnable rebuild = () -> {
             sliders.removeAll();
             rows.clear();
             meowtu.filters.FiltersX.Def d = (meowtu.filters.FiltersX.Def) box.getSelectedItem();
             if (d != null) {
+                Editor.Layer a = frame.editor().activeLayer();
+                boolean isCurrent = a != null && d.id.equals(a.filter) && a.filterParams != null;
                 for (int i = 0; i < d.pKeys.length; i++) {
                     double span = d.pMax[i] - d.pMin[i];
                     double scale = span <= 2 ? 0.01 : (span <= 20 ? 0.1 : 1.0);
-                    FlatWidgets.SliderRow row = new FlatWidgets.SliderRow(d.pKeys[i],
+                    double cur = isCurrent ? a.filterParams.getOrDefault(d.pKeys[i], d.pDef[i]) : d.pDef[i];
+                    FlatWidgets.SliderRow row = new FlatWidgets.SliderRow(
+                            PARAM_NAMES.getOrDefault(d.pKeys[i], d.pKeys[i]),
                             (int) Math.round(d.pMin[i] / scale), (int) Math.round(d.pMax[i] / scale),
-                            (int) Math.round(d.pDef[i] / scale), scale);
+                            (int) Math.round(cur / scale), scale);
                     rows.put(d.pKeys[i], row);
                     sliders.add(row);
                 }
@@ -134,6 +158,11 @@ public class FiltersPanel extends JPanel {
             strength.setValueSilently(frame.filterStrength() * 100.0);
             noneBtn.putClientProperty("flat.primary", active == null ? Boolean.TRUE : null);
             noneBtn.setEnabled(frame.hasImage() && active != null);
+            // 高亮不撒谎：参数滤镜不在左侧列表里，就在按钮上方明说当前是哪一个
+            meowtu.filters.FiltersX.Def pd = meowtu.filters.FiltersX.byId(active);
+            currentLabel.setText(pd != null ? "当前参数滤镜：" + pd.name + "（强度滑杆同样有效）"
+                    : active != null ? "当前滤镜见左侧高亮" : "当前无滤镜");
+            paramBtn.putClientProperty("flat.primary", pd != null ? Boolean.TRUE : null);
         } finally {
             syncing = false;
         }

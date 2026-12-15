@@ -22,7 +22,7 @@ import java.util.List;
 public class MainFrame extends JFrame {
     private static final long serialVersionUID = 1L;
     public static final int TAB_ADJUST = 0, TAB_FILTERS = 1, TAB_GEOMETRY = 2,
-            TAB_TEXT = 3, TAB_CUTOUT = 4, TAB_LAYERS = 5, TAB_ADV = 6, TAB_SMART = 7;
+            TAB_TEXT = 3, TAB_PAINT = 4, TAB_CUTOUT = 5, TAB_LAYERS = 6, TAB_ADV = 7, TAB_SMART = 8;
     private static final String[] COMPARE_NAMES = {"不对比", "左右分屏", "滑块擦除", "长按原图"};
     private int compareIndex = 0;
     private JButton compareBtn;
@@ -51,7 +51,8 @@ public class MainFrame extends JFrame {
     private HistoryPanel historyPanel;
     private SmartPanel smartPanel;
     private AdvPanel advPanel;
-    private final JToggleButton[] toolButtons = new JToggleButton[5];
+    private final JToggleButton[] toolButtons = new JToggleButton[6];
+    private PaintPanel paintPanel;
 
     // 响应式布局：窄/竖窗口（手机竖屏）时左栏变顶部横条、右面板移到底部
     private JPanel rootPanel, toolbarPanel, rightWrap, statusBarPanel;
@@ -80,11 +81,12 @@ public class MainFrame extends JFrame {
         buildLayout();
         setContentPane(new StudioHome(this::openFile, this::openProject, this::makeSampleImage));
         canvas.setListener(new CanvasPanel.Listener() {
-            @Override public void onInteractionEnd() { updateInfo(); }
+            @Override public void onInteractionEnd() { checkpoint("移动文字"); updateInfo(); }
             @Override public void onZoomChanged() { updateInfo(); }
             @Override public void onPerspectivePointsChanged() {
                 setStatus("已点选 " + canvas.getPerspectivePoints().size() + " / 4 个透视点");
             }
+            @Override public void onPaintAction(CanvasPanel.PaintAction a) { applyPaintAction(a); }
         });
         canvas.setTextObjects(editor.texts());
         updateHistoryButtons();
@@ -246,10 +248,10 @@ public class MainFrame extends JFrame {
         }
         ButtonGroup group = new ButtonGroup();
         CanvasPanel.Tool[] tools = {CanvasPanel.Tool.BROWSE, CanvasPanel.Tool.CROP, CanvasPanel.Tool.TEXT,
-                CanvasPanel.Tool.CUTOUT_RECT, CanvasPanel.Tool.PERSPECTIVE};
-        String[] names = {"浏览", "裁剪", "文字", "抠图", "透视"};
-        Icon[] icons = {FlatIcons.move(20), FlatIcons.crop(20), FlatIcons.text(20), FlatIcons.wand(20), FlatIcons.rect(20)};
-        String[] tips = {"浏览/平移/缩放（滚轮）", "裁剪：拖出选框后到几何页应用", "文字：添加后拖动定位", "抠图：框选主体后到抠图页执行", "透视：点选四角后到几何页矫正"};
+                CanvasPanel.Tool.BRUSH, CanvasPanel.Tool.CUTOUT_RECT, CanvasPanel.Tool.PERSPECTIVE};
+        String[] names = {"浏览", "裁剪", "文字", "画笔", "抠图", "透视"};
+        Icon[] icons = {FlatIcons.move(20), FlatIcons.crop(20), FlatIcons.text(20), FlatIcons.wand(20), FlatIcons.wand(20), FlatIcons.rect(20)};
+        String[] tips = {"浏览/平移/缩放（滚轮）", "裁剪：拖出选框后到几何页应用", "文字：添加后拖动定位", "画笔/形状/选区/蒙版：到绘画页选工具", "抠图：框选主体后到抠图页执行", "透视：点选四角后到几何页矫正"};
         for (int i = 0; i < tools.length; i++) {
             JToggleButton b = FlatWidgets.toolButton(names[i], icons[i], tips[i]);
             b.putClientProperty("rail", true);
@@ -277,6 +279,8 @@ public class MainFrame extends JFrame {
         tabs.addTab("滤镜", filtersPanel);
         tabs.addTab("几何", new GeometryPanel(this));
         tabs.addTab("文字", textPanel);
+        paintPanel = new PaintPanel(this, editor);
+        tabs.addTab("绘画", paintPanel);
         tabs.addTab("抠图", new CutoutPanel(this));
         layersPanel = new LayersPanel(this, editor);
         historyPanel = new HistoryPanel(this, editor);
@@ -340,24 +344,59 @@ public class MainFrame extends JFrame {
     public void setTool(CanvasPanel.Tool t) {
         canvas.setTool(t);
         CanvasPanel.Tool[] tools = {CanvasPanel.Tool.BROWSE, CanvasPanel.Tool.CROP, CanvasPanel.Tool.TEXT,
-                CanvasPanel.Tool.CUTOUT_RECT, CanvasPanel.Tool.PERSPECTIVE};
+                CanvasPanel.Tool.BRUSH, CanvasPanel.Tool.CUTOUT_RECT, CanvasPanel.Tool.PERSPECTIVE};
         for (int i = 0; i < tools.length; i++) {
             CanvasPanel.Tool want = tools[i];
-            boolean sel = want == t || (want == CanvasPanel.Tool.CUTOUT_RECT
-                    && (t == CanvasPanel.Tool.CUTOUT_FG || t == CanvasPanel.Tool.CUTOUT_BG));
-            toolButtons[i].setSelected(sel);
+            boolean sel = want == t
+                    || (want == CanvasPanel.Tool.CUTOUT_RECT
+                        && (t == CanvasPanel.Tool.CUTOUT_FG || t == CanvasPanel.Tool.CUTOUT_BG))
+                    || (want == CanvasPanel.Tool.BRUSH
+                        && (t == CanvasPanel.Tool.ERASER || t == CanvasPanel.Tool.SHAPE
+                            || t == CanvasPanel.Tool.SELECT || t == CanvasPanel.Tool.TRANSFORM
+                            || t == CanvasPanel.Tool.MASK_PAINT));
+            if (toolButtons[i] != null) toolButtons[i].setSelected(sel);
         }
         switch (t) {
             case CROP, PERSPECTIVE -> tabs.setSelectedIndex(TAB_GEOMETRY);
             case TEXT -> tabs.setSelectedIndex(TAB_TEXT);
+            case BRUSH, ERASER, SHAPE, SELECT, TRANSFORM, MASK_PAINT -> tabs.setSelectedIndex(TAB_PAINT);
             case CUTOUT_RECT, CUTOUT_FG, CUTOUT_BG -> tabs.setSelectedIndex(TAB_CUTOUT);
             default -> { }
         }
     }
 
+    /** 绘画动作落到活动层（画笔/橡皮/形状/蒙版笔/拖动变换），一步可撤销。 */
+    private void applyPaintAction(CanvasPanel.PaintAction a) {
+        if (!editor.hasImage()) return;
+        boolean ok = switch (a.kind()) {
+            case "brush" -> editor.paintStroke(a.points(), canvas.paintColor, canvas.brushSize, false);
+            case "eraser" -> editor.paintStroke(a.points(), canvas.paintColor, canvas.brushSize, true);
+            case "shape" -> editor.paintShape(a.rect(), canvas.shapeKind, canvas.paintColor, canvas.brushSize, canvas.shapeFill);
+            case "mask" -> editor.maskStroke(a.points(), canvas.maskWhite, canvas.brushSize);
+            case "transform" -> editor.transformActiveLayer(a.dx(), a.dy(), 100, 0);
+            default -> false;
+        };
+        if (ok) {
+            afterLayerChange();
+            setStatus(switch (a.kind()) {
+                case "brush" -> "画笔已落笔（可撤销）";
+                case "eraser" -> "橡皮已擦除（可撤销）";
+                case "shape" -> "形状已添加（可撤销）";
+                case "mask" -> "蒙版已涂抹（可撤销）";
+                default -> "图层已移动（可撤销）";
+            });
+        } else {
+            setStatus("活动层是调整层，绘画请先在图层页选中像素图层");
+        }
+    }
+
+    public void checkpoint(String label) {
+        if (editor.checkpointAdjust(label)) updateHistoryButtons();
+    }
+
     /** 通用提交：把结果图设为当前图并入撤销栈（待生效的调节/曲线/文字已包含在结果里，随之归零）。 */
     public void applyCommitted(BufferedImage img, String label) {
-        editor.commitImage(img);
+        editor.commitImage(img, label);
         afterStateChange(true);
         setStatus(label + " 已应用");
     }
@@ -501,22 +540,29 @@ public class MainFrame extends JFrame {
     private record Preview(BufferedImage view, Histogram histogram) {}
 
     private void showComparison() {
-        if (!hasImage()) makeSampleImage();
-        if (rendering) { showAfterRender = true; return; }
-        BufferedImage current = canvas.getImage();
-        if (current == null || originalImage == null) return;
-        Dimension size = editor.getSize();
-        if (size.width != originalImage.getWidth() || size.height != originalImage.getHeight()) {
-            setStatus("原图与当前画布尺寸不同，无法对齐演示");
+        if (!hasImage()) {
+            setStatus("先打开一张图片或体验示例图，再按 F8 对比");
             return;
         }
-        BufferedImage before = Img.resize(originalImage, current.getWidth(), current.getHeight());
-        BufferedImage after = Img.copy(current);
-        Graphics2D g = after.createGraphics();
-        g.scale((double) after.getWidth()/size.width, (double) after.getHeight()/size.height);
-        for (TextObject t : editor.texts()) t.render(g);
-        g.dispose();
-        new CompareShow(before, after).present(this);
+        if (rendering) { showAfterRender = true; return; }
+        if (originalImage == null) { setStatus("没有原图可对比"); return; }
+        if (!editor.hasEdits()) {
+            int choice = JOptionPane.showConfirmDialog(this,
+                    "还没有做任何编辑，原图和当前图是一样的。\n先调几下再对比效果更明显。仍要打开对比吗？",
+                    "前后对比", JOptionPane.YES_NO_OPTION);
+            if (choice != JOptionPane.YES_OPTION) { setStatus("还没有编辑，先调几下再按 F8 对比"); return; }
+        }
+        // 用接近全分辨率的合成图对比（最长边 2400），不再拿 1100 预览图糊弄
+        BufferedImage after = Img.downscale(editor.bakeCurrent(), 2400);
+        BufferedImage before = Img.downscale(originalImage, 2400);
+        Dimension size = editor.getSize();
+        String note = null;
+        if (size.width != originalImage.getWidth() || size.height != originalImage.getHeight()) {
+            note = "原图 " + originalImage.getWidth() + "×" + originalImage.getHeight()
+                    + "  /  编辑后 " + size.width + "×" + size.height + "（尺寸不同，已等比适配）";
+            setStatus("尺寸已变化，对比图已等比适配显示");
+        }
+        new CompareShow(before, after, note).present(this);
     }
 
     /** 引擎状态被离散操作/撤销/重做/载入改变后：同步全部 UI（滑杆、曲线、文字列表、滤镜缩略图）。 */
@@ -534,6 +580,7 @@ public class MainFrame extends JFrame {
         textPanel.refreshList();
         filtersPanel.syncFromEngine();
         if (layersPanel != null) layersPanel.syncFromEngine();
+        if (paintPanel != null) paintPanel.syncFromEngine();
         if (historyPanel != null) historyPanel.syncFromEngine();
         if (advPanel != null) advPanel.syncFromEngine();
         refreshView();
@@ -604,7 +651,7 @@ public class MainFrame extends JFrame {
         fc.setSelectedFile(new File(fileName.isEmpty() ? "meowtu.png" : fileName));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         File f = fc.getSelectedFile();
-        String fmt = Formats.extension(f);
+        String fmt = Formats.normalizeFormat(Formats.extension(f));
         if (!List.of(Formats.SAVE_FORMATS).contains(fmt)) {
             fmt = "png";
             f = new File(f.getParentFile(), f.getName() + ".png");
@@ -678,8 +725,16 @@ public class MainFrame extends JFrame {
         fc.setSelectedFile(new File("meowtu-export." + fmt));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
-            Formats.save(fc.getSelectedFile(), source, fmt, q.getValue() / 100f, (Integer) scale.getValue());
-            setStatus("已导出 " + fc.getSelectedFile().getName());
+            File outFile = fc.getSelectedFile();
+            String ext = Formats.normalizeFormat(Formats.extension(outFile));
+            if (!ext.equals(fmt)) {
+                String name = outFile.getName();
+                int dot = name.lastIndexOf('.');
+                if (dot > 0) name = name.substring(0, dot);
+                outFile = new File(outFile.getParentFile(), name + "." + fmt);
+            }
+            Formats.save(outFile, source, fmt, q.getValue() / 100f, (Integer) scale.getValue());
+            setStatus("已导出 " + outFile.getName());
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "导出失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
         }
@@ -694,8 +749,9 @@ public class MainFrame extends JFrame {
         try {
             String json = java.nio.file.Files.readString(fc.getSelectedFile().toPath(), java.nio.charset.StandardCharsets.UTF_8);
             ProjectIO.importProject(editor, json);
-            BufferedImage flat = editor.bakeCurrent();
-            originalImage = flat;
+            // 对比原图取最底层像素（工程的原始底图），不是已编辑的合成图
+            originalImage = editor.layerCount() > 0 && editor.layerAt(0).canvas != null
+                    ? editor.layerAt(0).canvas : editor.bakeCurrent();
             fileName = fc.getSelectedFile().getName();
             afterStateChange(true);
             setStatus("已打开工程 " + fc.getSelectedFile().getName() + "（" + editor.layerCount() + " 个图层）");
@@ -737,7 +793,6 @@ public class MainFrame extends JFrame {
         if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         try {
             String json = java.nio.file.Files.readString(fc.getSelectedFile().toPath(), java.nio.charset.StandardCharsets.UTF_8);
-            editor.pushHistorySnapshot();
             int n = ProjectIO.applyRecipe(editor, json);
             editor.settleAfterExternalChange();
             afterStateChange(false);
@@ -747,17 +802,18 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** 生成一张色彩丰富的示例图，方便无图时体验全部功能。 */
+    /** 示例图：真实摄影山湖日落（内嵌，摄影 Johannes Plenio，来源 Pexels），预设青橙调色。 */
     private void makeSampleImage() {
-        BufferedImage img = StudioHome.landscape();
+        BufferedImage img = StudioHome.samplePhoto();
         editor.setFreshImage(img);
         originalImage = img;
         canvas.clearCrop();
         canvas.clearCutout();
         canvas.clearPerspective();
-        fileName = "暮色湖畔.png";
-        editor.setLut(new Lut.State("blackGold", 92));
+        canvas.clearSelection();
+        fileName = "山湖日落.jpg";
+        editor.setLut(new Lut.State("tealOrange", 100));
         afterStateChange(true);
-        setStatus("暮色湖畔  ·  已应用黑金调色，按 F8 演示对比，Ctrl + Z 还原");
+        setStatus("山湖日落（" + SamplePhoto.CREDIT + "）· 已应用青橙调色，按 F8 对比，Ctrl + Z 还原");
     }
 }

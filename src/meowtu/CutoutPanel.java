@@ -19,8 +19,10 @@ public class CutoutPanel extends JPanel {
     private static final long serialVersionUID = 1L;
     private final MainFrame frame;
     private final JLabel status = new JLabel("先点「框选主体」，在画布上拖出矩形");
-    private BufferedImage resultImage;   // 带 alpha 的抠图结果（原图尺寸）
+    private BufferedImage resultImage;   // 带 alpha 的抠图结果（文档尺寸，活动层内容）
     private Color bgColor;               // null=透明预览
+    private BufferedImage bgImage;       // 自选背景图（非 null 时优先于 bgColor）
+    private JButton applyBtn;
 
     public CutoutPanel(MainFrame frame) {
         super(new BorderLayout(0, 6));
@@ -70,15 +72,28 @@ public class CutoutPanel extends JPanel {
             if (c != null) { bgColor = c; showPreview(); }
         }));
         body.add(bgRow);
+        JPanel bgLib = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        bgLib.setOpaque(false);
+        for (meowtu.nl.NlEdit.Bg bg : meowtu.nl.NlEdit.BACKGROUNDS) {
+            bgLib.add(btn(bg.name, () -> { bgImage = null; bgColor = null; showPreview(bg); }));
+        }
+        bgLib.add(btn("自选背景图…", this::chooseBgImage));
+        body.add(bgLib);
         body.add(Box.createVerticalStrut(8));
 
         JPanel acts = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         acts.setOpaque(false);
-        JButton apply = new JButton("应用为当前图");
+        JButton apply = new JButton("应用到活动层");
+        applyBtn = apply;
         apply.addActionListener(e -> {
             if (resultImage == null) { frame.setStatus("还没有抠图结果"); return; }
             frame.canvas().setOverlayImage(null);
-            frame.applyCommitted(Img.copy(resultImage), "抠图");
+            // 应用的是预览所见：选了背景就连背景一起应用到活动层，其余图层/文字不受影响
+            BufferedImage out = composedResult();
+            if (frame.editor().replaceActiveCanvas(out, bgImage != null || bgColor != null ? "抠图换背景" : "抠图")) {
+                frame.afterLayerChange();
+                frame.setStatus("抠图已应用到活动层（可撤销）");
+            } else frame.setStatus("活动层是调整层，请先选中像素图层");
         });
         JButton export = new JButton("导出透明 PNG");
         export.addActionListener(e -> exportPng());
@@ -113,7 +128,9 @@ public class CutoutPanel extends JPanel {
         if (!frame.hasImage()) { frame.setStatus("先打开一张图片"); return; }
         Rectangle rect = frame.canvas().getCutoutRect();
         if (rect == null) { frame.setStatus("还没有框选：先在画布上拖出主体矩形"); return; }
-        BufferedImage base = frame.bakeCurrent();
+        // 只抠活动层本身（不含其他图层与文字），应用后也不会把它们烘焙重复
+        BufferedImage base = frame.editor().renderActiveLayerCanvas();
+        if (base == null) { frame.setStatus("活动层是调整层，抠图请先选中像素图层"); return; }
         status.setText("抠图计算中…（大图会先缩小计算）");
         frame.setStatus("抠图计算中…");
         new SwingWorker<BufferedImage, Void>() {
@@ -168,19 +185,64 @@ public class CutoutPanel extends JPanel {
         return out;
     }
 
-    private void showPreview() {
-        if (resultImage == null) return;
-        if (bgColor == null) {
-            frame.canvas().setOverlayImage(resultImage);
-        } else {
-            BufferedImage comp = new BufferedImage(resultImage.getWidth(), resultImage.getHeight(), BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = comp.createGraphics();
-            g.setColor(bgColor);
-            g.fillRect(0, 0, comp.getWidth(), comp.getHeight());
-            g.drawImage(resultImage, 0, 0, null);
-            g.dispose();
-            frame.canvas().setOverlayImage(comp);
+    /** 当前预览所见的活动层结果：透明主体，或主体合成到所选背景上。 */
+    private BufferedImage composedResult() {
+        if (bgImage != null) {
+            BufferedImage bg = coverResize(bgImage, resultImage.getWidth(), resultImage.getHeight());
+            return meowtu.nl.NlEdit.compositeOver(resultImage, bg);
         }
+        if (bgColor == null) return Img.copy(resultImage);
+        BufferedImage comp = new BufferedImage(resultImage.getWidth(), resultImage.getHeight(), BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = comp.createGraphics();
+        g.setColor(bgColor);
+        g.fillRect(0, 0, comp.getWidth(), comp.getHeight());
+        g.drawImage(resultImage, 0, 0, null);
+        g.dispose();
+        return comp;
+    }
+
+    private void showPreview() { showPreview(null); }
+
+    private void showPreview(meowtu.nl.NlEdit.Bg libBg) {
+        if (resultImage == null) {
+            frame.setStatus("先执行抠图，再选背景预览");
+            return;
+        }
+        if (libBg != null) {
+            BufferedImage blur = libBg.type.equals("blur")
+                    ? meowtu.nl.NlEdit.blurredCopy(frame.editor().renderActiveLayerCanvas(), 12) : null;
+            bgImage = meowtu.nl.NlEdit.renderBackground(libBg, resultImage.getWidth(), resultImage.getHeight(), blur);
+            bgColor = null;
+        }
+        // 预览 = 把结果放回活动层位置与整幅文档合成（多图层/文字都在），不是孤零零一张覆盖图
+        frame.canvas().setOverlayImage(frame.editor().compositeWithActiveReplaced(composedResult()));
+        if (applyBtn != null) applyBtn.setText(bgImage != null || bgColor != null ? "应用抠图+背景到活动层" : "应用到活动层");
+    }
+
+    private void chooseBgImage() {
+        JFileChooser fc = new JFileChooser();
+        fc.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("图片文件", "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif"));
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        try {
+            bgImage = Formats.load(fc.getSelectedFile());
+            bgColor = null;
+            showPreview();
+        } catch (Exception ex) {
+            frame.setStatus("背景图打开失败：" + ex.getMessage());
+        }
+    }
+
+    /** 背景图等比放大铺满画布（cover，居中裁剪）。 */
+    private static BufferedImage coverResize(BufferedImage img, int w, int h) {
+        double sc = Math.max((double) w / img.getWidth(), (double) h / img.getHeight());
+        int dw = Math.max(w, (int) Math.round(img.getWidth() * sc));
+        int dh = Math.max(h, (int) Math.round(img.getHeight() * sc));
+        BufferedImage scaled = Img.resize(img, dw, dh);
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = out.createGraphics();
+        g.drawImage(scaled, (w - dw) / 2, (h - dh) / 2, null);
+        g.dispose();
+        return out;
     }
 
     private void exportPng() {

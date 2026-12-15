@@ -21,6 +21,8 @@ public class LayersPanel extends JPanel {
     private final JList<String> list = new JList<>(model);
     private final FlatWidgets.SliderRow opacity;
     private final JComboBox<String> blendBox = new JComboBox<>(Blend.MODES);
+    private final JCheckBox visibleBox = new JCheckBox("可见", true);
+    private final JLabel maskLabel = new JLabel("");
     private boolean syncing;
 
     public LayersPanel(MainFrame frame, Editor editor) {
@@ -40,7 +42,9 @@ public class LayersPanel extends JPanel {
                 int layerIdx = editor.layerCount() - 1 - i;
                 if (layerIdx >= 0 && layerIdx < editor.layerCount()) {
                     Editor.Layer layer = editor.layerAt(layerIdx);
-                    lab.setText(layer.name + (layer.kind.equals("adj") ? "（调整）" : "") + (layer.visible ? "" : "（隐藏）"));
+                    lab.setText((layer.visible ? "👁 " : "— ") + layer.name + (layer.kind.equals("adj") ? "（调整）" : "")
+                            + (layer.mask != null ? " [蒙版" + (layer.maskEnabled ? "" : "停用") + "]" : "")
+                            + (layer.style != null ? " [样式]" : "") + (layer.visible ? "" : "（隐藏）"));
                     if (!layer.visible) lab.setForeground(FlatTheme.TEXT_FAINT);
                 }
                 return lab;
@@ -71,6 +75,13 @@ public class LayersPanel extends JPanel {
         bottom.add(opacity);
         JPanel blendRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         blendRow.setOpaque(false);
+        visibleBox.setOpaque(false);
+        visibleBox.addActionListener(e -> {
+            if (syncing) return;
+            editor.setLayerProps(editor.activeIndex(), visibleBox.isSelected(), null, null);
+            frame.afterLayerChange();
+        });
+        blendRow.add(visibleBox);
         blendRow.add(new JLabel("混合模式"));
         blendBox.addActionListener(e -> {
             if (syncing) return;
@@ -81,6 +92,15 @@ public class LayersPanel extends JPanel {
         });
         blendRow.add(blendBox);
         bottom.add(blendRow);
+        JPanel styleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        styleRow.setOpaque(false);
+        JButton styleBtn = new JButton("图层样式…（9 种效果）");
+        styleBtn.addActionListener(e -> { if (frame.hasImage()) StylesDialog.show(frame, editor); });
+        styleRow.add(styleBtn);
+        maskLabel.setForeground(FlatTheme.TEXT_FAINT);
+        maskLabel.setFont(maskLabel.getFont().deriveFont(11f));
+        styleRow.add(maskLabel);
+        bottom.add(styleRow);
         JPanel btns = new JPanel(new GridLayout(2, 4, 4, 4));
         btns.setOpaque(false);
         btns.add(smallBtn("新建层", () -> {
@@ -89,6 +109,8 @@ public class LayersPanel extends JPanel {
             BufferedImage blank = new BufferedImage(base.getWidth(), base.getHeight(), BufferedImage.TYPE_INT_ARGB);
             editor.addLayer(blank, null);
             frame.afterLayerChange();
+            frame.setTool(CanvasPanel.Tool.BRUSH);
+            frame.setStatus("已新建空图层，在画布上直接画即可（绘画页可换工具/颜色）");
         }));
         btns.add(smallBtn("调整层", () -> { editor.addAdjustmentLayer(); frame.afterLayerChange(); }));
         btns.add(smallBtn("复制层", () -> { editor.duplicateLayer(editor.activeIndex()); frame.afterLayerChange(); }));
@@ -96,7 +118,14 @@ public class LayersPanel extends JPanel {
         btns.add(smallBtn("上移", () -> { int i = editor.activeIndex(); if (editor.moveLayer(i, i + 1)) frame.afterLayerChange(); }));
         btns.add(smallBtn("下移", () -> { int i = editor.activeIndex(); if (editor.moveLayer(i, i - 1)) frame.afterLayerChange(); }));
         btns.add(smallBtn("向下合并", () -> { if (editor.mergeDown(editor.activeIndex())) frame.afterLayerChange(); else frame.setStatus("无法向下合并（下层是调整层或已是最底层）"); }));
-        btns.add(smallBtn("拼合", () -> { if (editor.flatten()) frame.afterLayerChange(); }));
+        btns.add(smallBtn("拼合", () -> {
+            boolean hasHidden = false;
+            for (int i = 0; i < editor.layerCount(); i++) if (!editor.layerAt(i).visible) hasHidden = true;
+            if (hasHidden && JOptionPane.showConfirmDialog(this,
+                    "有隐藏图层，拼合后隐藏层内容会被丢弃（可撤销恢复）。继续吗？",
+                    "拼合图层", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+            if (editor.flatten()) frame.afterLayerChange();
+        }));
         bottom.add(btns);
         add(bottom, BorderLayout.SOUTH);
     }
@@ -119,7 +148,10 @@ public class LayersPanel extends JPanel {
             if (a != null) {
                 opacity.setValueSilently(a.opacity * 100.0);
                 blendBox.setSelectedItem(a.blendMode);
-                blendBox.setEnabled(!a.kind.equals("adj"));
+                blendBox.setEnabled(true); // 调整层混合模式同样生效
+                visibleBox.setSelected(a.visible);
+                maskLabel.setText(a.mask == null ? "无蒙版（绘画页可添加）"
+                        : a.maskEnabled ? "蒙版启用中" : "蒙版已停用");
             }
         } finally {
             syncing = false;

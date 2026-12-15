@@ -49,15 +49,16 @@ public final class Formats {
             int h = Math.max(1, img.getHeight() * scalePercent / 100);
             out = Img.resize(img, w, h);
         }
-        switch (format.toLowerCase(Locale.ROOT)) {
+        switch (normalizeFormat(format)) {
             case "ppm" -> PpmCodec.writePpm(f, out);
             case "pgm" -> PpmCodec.writePgm(f, out);
-            case "jpg", "jpeg" -> writeJpeg(f, flattenForJpeg(out), quality);
-            case "png", "bmp", "gif", "tiff" -> {
-                BufferedImage toWrite = format.equals("bmp") || format.equals("gif") ? flattenOnWhite(out) : out;
-                if (!ImageIO.write(toWrite, format, f)) throw new IOException("当前环境不支持写出 " + format);
+            case "jpg" -> writeJpeg(f, flattenForJpeg(out), quality);
+            case "gif" -> { if (!ImageIO.write(toGif(out), "gif", f)) throw new IOException("当前环境不支持写出 gif"); }
+            case "png", "bmp", "tiff" -> {
+                BufferedImage toWrite = format.equalsIgnoreCase("bmp") ? flattenOnWhite(out) : out;
+                if (!ImageIO.write(toWrite, normalizeFormat(format), f)) throw new IOException("当前环境不支持写出 " + format);
             }
-            default -> throw new IOException("不支持的格式：" + format);
+            default -> throw new IOException("不支持的格式：" + format + "（支持 PNG/JPG/BMP/GIF/TIFF/PPM/PGM）");
         }
     }
 
@@ -91,11 +92,40 @@ public final class Formats {
         }
     }
 
-    /** 文件选择器用的扩展名过滤描述。 */
+    /** 扩展名归一：jpeg->jpg、tif->tiff，其余小写原样。 */
+    public static String normalizeFormat(String format) {
+        String f = format == null ? "" : format.toLowerCase(Locale.ROOT);
+        return switch (f) { case "jpeg" -> "jpg"; case "tif" -> "tiff"; default -> f; };
+    }
+
+    /** GIF 索引图：alpha<128 的像素走透明索引（不再压白），其余量化到 216 色网页安全色。 */
+    static BufferedImage toGif(BufferedImage img) {
+        int w = img.getWidth(), h = img.getHeight();
+        byte[] r = new byte[256], g = new byte[256], b = new byte[256];
+        // 索引 0 = 透明；1..216 = 6x6x6 安全色
+        int idx = 1;
+        for (int ri = 0; ri < 6; ri++) for (int gi = 0; gi < 6; gi++) for (int bi = 0; bi < 6; bi++) {
+            r[idx] = (byte) (ri * 51); g[idx] = (byte) (gi * 51); b[idx] = (byte) (bi * 51); idx++;
+        }
+        java.awt.image.IndexColorModel cm = new java.awt.image.IndexColorModel(8, 256, r, g, b, 0);
+        BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_BYTE_INDEXED, cm);
+        int[] px = Img.pixels(img);
+        byte[] data = new byte[w * h];
+        for (int i = 0; i < px.length; i++) {
+            int c = px[i];
+            if ((c >>> 24) < 128) { data[i] = 0; continue; }
+            int ri = Math.round(((c >> 16) & 0xFF) / 51f), gi = Math.round(((c >> 8) & 0xFF) / 51f), bi = Math.round((c & 0xFF) / 51f);
+            data[i] = (byte) (1 + ri * 36 + gi * 6 + bi);
+        }
+        out.getRaster().setDataElements(0, 0, w, h, data);
+        return out;
+    }
+
+    /** 文件选择器用的扩展名过滤描述（webp 无解码器，不宣称支持）。 */
     public static boolean isImageFile(File f) {
         String e = extension(f);
         return switch (e) {
-            case "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ppm", "pgm", "webp" -> true;
+            case "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ppm", "pgm" -> true;
             default -> false;
         };
     }

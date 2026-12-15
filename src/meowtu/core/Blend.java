@@ -24,8 +24,8 @@ public final class Blend {
     /**
      * 混合色（web blendTriple/blend 语义）：输入输出均为 0..1 非预乘，
      * 返回混合后的源色 [r,g,b]（不做 alpha 合成）。
-     * dissolve：Photoshop 中是按 alpha 随机抖动，web 实现以 normal 近似
-     * （设计允许），此处同口径——blendChannel 的 default 分支直接返回 Cs。
+     * dissolve 的颜色本身同 normal，抖动在 compositeInto 里按有效 alpha 做
+     * 确定性哈希取舍（同图同结果，可复现）。
      */
     public static double[] blend(String mode, double br, double bg, double bb,
                                  double sr, double sg, double sb) {
@@ -70,6 +70,12 @@ public final class Blend {
             }
             double as = (src[i] >>> 24) / 255.0 * opacity * (mask != null ? (mask[i] & 0xFF) / 255.0 : 1.0);
             if (as <= 0) continue;
+            if ("dissolve".equals(mode)) {
+                // 溶解：以有效 alpha 为概率，像素整颗取源色或整颗保留底色（确定性哈希）
+                int hash = (int) ((i * 2654435761L >>> 8) & 0xFFFF);
+                if (hash / 65536.0 >= as) continue;
+                as = 1.0;
+            }
             double ab = (dst[i] >>> 24) / 255.0;
             double[] cb = {((dst[i] >> 16) & 0xFF) / 255.0, ((dst[i] >> 8) & 0xFF) / 255.0, (dst[i] & 0xFF) / 255.0};
             double[] cs = {((src[i] >> 16) & 0xFF) / 255.0, ((src[i] >> 8) & 0xFF) / 255.0, (src[i] & 0xFF) / 255.0};

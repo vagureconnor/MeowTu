@@ -9,7 +9,7 @@ import java.awt.*;
 public class TextPanel extends JPanel {
     private static final long serialVersionUID = 1L;
     private final MainFrame frame;
-    private final JTextField content = new JTextField("双击编辑文字");
+    private final JTextArea content = new JTextArea("双击编辑文字", 3, 16);
     private final JComboBox<String> fontBox;
     private final JSpinner sizeSpinner = new JSpinner(new SpinnerNumberModel(48, 8, 400, 2));
     private final JCheckBox boldBox = new JCheckBox("粗体");
@@ -37,7 +37,9 @@ public class TextPanel extends JPanel {
         c.insets = new Insets(3, 2, 3, 2);
         c.fill = GridBagConstraints.HORIZONTAL;
         c.gridx = 0; c.gridy = 0; form.add(new JLabel("内容"), c);
-        c.gridx = 1; c.weightx = 1; form.add(content, c);
+        c.gridx = 1; c.weightx = 1;
+        content.setLineWrap(true);
+        form.add(new JScrollPane(content), c);
         c.gridx = 0; c.gridy = 1; c.weightx = 0; form.add(new JLabel("字体"), c);
         c.gridx = 1; c.weightx = 1; form.add(fontBox, c);
         c.gridx = 0; c.gridy = 2; c.weightx = 0; form.add(new JLabel("字号"), c);
@@ -51,7 +53,8 @@ public class TextPanel extends JPanel {
         add(form, BorderLayout.NORTH);
 
         list.setCellRenderer((l, value, index, selected, focus) -> {
-            JLabel lab = new JLabel(value.text == null || value.text.isEmpty() ? "（空文字）" : value.text);
+            JLabel lab = new JLabel(value.text == null || value.text.isEmpty() ? "（空文字）"
+                    : value.text.replace("\n", " / "));
             lab.setOpaque(true);
             lab.setBackground(selected ? FlatTheme.ACCENT_SOFT : FlatTheme.BG_PANEL);
             lab.setForeground(FlatTheme.TEXT);
@@ -78,19 +81,21 @@ public class TextPanel extends JPanel {
 
         colorBtn.addActionListener(e -> {
             Color col = JColorChooser.showDialog(this, "选择文字颜色", currentColor);
-            if (col != null) { currentColor = col; pushToSelected(); }
+            if (col != null) { currentColor = col; pushToSelected(); frame.checkpoint("文字"); }
         });
-        content.addActionListener(e -> pushToSelected());
         content.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             public void insertUpdate(javax.swing.event.DocumentEvent e) { pushToSelected(); }
             public void removeUpdate(javax.swing.event.DocumentEvent e) { pushToSelected(); }
             public void changedUpdate(javax.swing.event.DocumentEvent e) { pushToSelected(); }
         });
-        fontBox.addActionListener(e -> pushToSelected());
-        sizeSpinner.addChangeListener(e -> pushToSelected());
-        boldBox.addActionListener(e -> pushToSelected());
-        italicBox.addActionListener(e -> pushToSelected());
-        outlineBox.addActionListener(e -> pushToSelected());
+        content.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusLost(java.awt.event.FocusEvent e) { frame.checkpoint("文字"); }
+        });
+        fontBox.addActionListener(e -> { pushToSelected(); frame.checkpoint("文字"); });
+        sizeSpinner.addChangeListener(e -> { pushToSelected(); frame.checkpoint("文字"); });
+        boldBox.addActionListener(e -> { pushToSelected(); frame.checkpoint("文字"); });
+        italicBox.addActionListener(e -> { pushToSelected(); frame.checkpoint("文字"); });
+        outlineBox.addActionListener(e -> { pushToSelected(); frame.checkpoint("文字"); });
     }
 
     private void addText() {
@@ -99,6 +104,7 @@ public class TextPanel extends JPanel {
         TextObject t = new TextObject(content.getText(), img.getWidth() * 0.08, img.getHeight() * 0.08);
         pushFields(t);
         frame.textObjects().add(t);
+        frame.checkpoint("添加文字");
         refreshList();
         list.setSelectedValue(t, true);
         frame.setTool(CanvasPanel.Tool.TEXT);
@@ -142,6 +148,7 @@ public class TextPanel extends JPanel {
         TextObject t = list.getSelectedValue();
         if (t == null) return;
         frame.textObjects().remove(t);
+        frame.checkpoint("删除文字");
         refreshList();
         frame.canvas().repaint();
     }

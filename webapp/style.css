@@ -92,7 +92,8 @@ svg{display:block}
 #stage.dragging::after{
   content:"";position:absolute;inset:8px;border:2px dashed var(--accent);border-radius:14px;pointer-events:none;
 }
-#canvasWrap{position:relative;line-height:0;max-width:100%;max-height:100%;min-width:0;min-height:0}
+#canvasWrap{position:relative;line-height:0;max-width:100%;max-height:100%;min-width:0;min-height:0;transform-origin:center center;touch-action:none}
+#stage{touch-action:none}
 #editorCanvas{
   max-width:100%;max-height:100%;
   width:auto;height:auto;
@@ -203,9 +204,10 @@ svg{display:block}
   flex:0 0 300px;display:flex;flex-direction:column;min-height:0;
   background:var(--panel);border-left:1px solid var(--line);
 }
-.tabs{display:flex;flex:0 0 auto;border-bottom:1px solid var(--line)}
+.tabs{display:flex;flex:0 0 auto;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
 .tab{
-  flex:1;padding:12px 2px;font-size:14.5px;color:var(--muted);
+  flex:1 0 auto;min-width:52px;min-height:48px;padding:12px 8px;font-size:14.5px;color:var(--muted);
   border-bottom:2.5px solid transparent;text-align:center;
 }
 .tab.active{color:var(--text);border-bottom-color:var(--accent);font-weight:600}
@@ -232,12 +234,12 @@ svg{display:block}
 .field{display:block;font-size:13.5px;color:var(--muted);margin-top:12px}
 .field input{
   display:block;width:100%;margin-top:6px;min-height:42px;padding:0 11px;
-  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:15px;
+  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:16px;
 }
 .field input[type="color"]{padding:4px;height:44px}
 select{
   background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);
-  min-height:38px;padding:0 8px;font-size:14px;
+  min-height:38px;padding:0 8px;font-size:16px;
 }
 
 /* 滑杆行 */
@@ -300,7 +302,7 @@ select{
 .size-row label{flex:1;font-size:13.5px;color:var(--muted)}
 .size-row input{
   display:block;width:100%;margin-top:6px;min-height:42px;padding:0 11px;
-  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:15px;
+  background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--text);font-size:16px;
 }
 
 /* 文字列表 */
@@ -338,7 +340,7 @@ select{
 }
 .layer-name-input{
   flex:1;min-width:0;min-height:38px;padding:0 8px;
-  background:var(--field);border:1px solid var(--accent);border-radius:6px;color:var(--text);font-size:14px;
+  background:var(--field);border:1px solid var(--accent);border-radius:6px;color:var(--text);font-size:16px;
 }
 .layer-btns{margin-top:12px}
 .layer-mask-thumb{
@@ -354,11 +356,11 @@ select{
 
 /* 导出 */
 #exportBox{
-  flex:0 0 auto;display:flex;align-items:center;gap:9px;
+  flex:0 0 auto;display:flex;align-items:center;gap:9px;flex-wrap:wrap;
   padding:11px 12px;border-top:1px solid var(--line);background:var(--panel);
 }
 #exportBox label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
-#qualityRow{flex:1;min-width:0}
+#qualityRow{flex:1 1 150px;min-width:130px}
 #qualityRow input[type="range"]{flex:1;accent-color:var(--accent);min-width:40px;touch-action:pan-y}
 #qualityVal{font-variant-numeric:tabular-nums;color:var(--text)}
 #exportBox .tbtn{min-height:42px}
@@ -486,11 +488,86 @@ select{
 }
 #compareBar .cb-handle svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .tbtn.active{background:var(--accent-dim);border-color:var(--accent);color:var(--accent)}
-#demoBar{
-  position:absolute;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:8;
-  display:flex;align-items:center;gap:12px;max-width:94%;
-  background:var(--float);border:1px solid var(--line);border-radius:999px;
-  padding:7px 8px 7px 18px;box-shadow:0 10px 30px rgba(0,0,0,.5);
+
+/* ===== 手机适配修复（390/430 实测问题逐项） ===== */
+#panelToggle{display:none}
+#btnZoomReset{
+  position:absolute;right:12px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:7;
+  min-height:44px;padding:0 16px;background:var(--float);box-shadow:0 6px 20px rgba(0,0,0,.45);
 }
-#demoBar[hidden]{display:none}
-#demoCaption{font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#btnZoomReset[hidden]{display:none}
+.sample-thumb{width:84px;height:56px;flex:0 0 auto;border-radius:5px;object-fit:cover;background:var(--inset)}
+input,select,textarea{font-size:16px}
+#nlInput{font-size:16px}
+.top-actions{position:relative}
+.top-actions.can-scroll{
+  -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+  mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+}
+#topbar{position:relative}
+#topbar:has(.top-actions.can-scroll)::after{
+  content:"›";position:absolute;right:4px;top:50%;transform:translateY(-50%);
+  font-size:22px;color:var(--muted);pointer-events:none;z-index:2;
+}
+@media (max-width:760px){
+  /* 裁剪确认条：390 宽不溢出，提示可缩、按钮保 44px */
+  #selBar{max-width:calc(100vw - 16px);gap:7px;padding:6px 7px 6px 12px;flex-wrap:wrap;justify-content:center;border-radius:18px}
+  #selHint{max-width:38vw;overflow:hidden;text-overflow:ellipsis}
+  #selBar .mini-btn{min-height:44px;padding:0 14px}
+  /* 导出：质量滑杆独占一行，不被按钮盖死 */
+  #exportBox{padding:9px 10px}
+  #qualityRow{flex:1 1 100%;order:5;min-height:40px}
+  #qualityRow input[type="range"]{height:36px}
+  #exportBox .tbtn{min-height:44px;flex:1 1 auto}
+  #quickEst{order:6}
+  /* 面板可收起：把手常驻，收起后只剩把手+标签行 */
+  #panelToggle{
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    flex:0 0 auto;min-height:34px;width:100%;
+    color:var(--muted);font-size:12.5px;background:var(--panel);
+    border-bottom:1px solid var(--line);touch-action:manipulation;
+  }
+  .pt-grip{width:38px;height:4px;border-radius:2px;background:#5a5a5a}
+  #panel{transition:flex-basis .18s ease}
+  #panel.collapsed{flex:0 0 auto}
+  #panel.collapsed .tab-pages,#panel.collapsed #exportBox{display:none}
+  .tab{min-height:48px;min-width:56px}
+  .mini-btn{min-height:44px}
+  select{min-height:44px}
+}
+/* 手机横屏：左右布局，面板定宽，画布不被压变形 */
+@media (orientation:landscape) and (max-height:540px){
+  :root{--topbar-h:46px;--statusbar-h:24px}
+  #main{flex-direction:row}
+  #toolrail{
+    flex:0 0 56px;flex-direction:column;align-items:stretch;gap:4px;
+    padding:6px 5px;border-right:1px solid var(--line);border-bottom:none;
+    overflow-y:auto;overflow-x:hidden;
+  }
+  .tool{flex:0 0 auto;flex-direction:column;gap:3px;min-height:48px;padding:6px 2px;font-size:11.5px}
+  .tool svg{width:20px;height:20px}
+  #stage{padding:8px;min-width:0}
+  #panel{
+    flex:0 0 min(42vw,320px);width:auto;
+    border-left:1px solid var(--line);border-top:none;
+  }
+  #panel.collapsed{flex:0 0 118px}
+  #panel.collapsed .tabs{display:none}
+  #panelToggle{display:flex;align-items:center;justify-content:center;gap:8px;flex:0 0 auto;min-height:32px;width:100%;color:var(--muted);font-size:12.5px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .brand{display:none}
+  .top-actions{gap:6px;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}
+  .top-actions::-webkit-scrollbar{display:none}
+  .top-actions .tbtn{flex:0 0 auto}
+  .tbtn{min-height:40px;padding:0 10px;font-size:13px}
+  .tbtn.icon-only{width:40px;padding:0}
+  #selBar{max-width:calc(100% - 16px);flex-wrap:wrap;justify-content:center}
+  #exportBox{padding:8px}
+  #qualityRow{flex:1 1 100%;order:5}
+}
+#panel{min-width:0}
+.tab-pages{min-width:0}
+#exportBox{min-width:0}
+@media (orientation:landscape) and (max-height:540px){
+  #panel{flex:0 0 min(42vw,320px);max-width:320px}
+  #stage{flex:1 1 auto}
+}

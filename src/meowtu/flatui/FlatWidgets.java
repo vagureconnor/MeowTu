@@ -100,8 +100,11 @@ public final class FlatWidgets {
 
         private String format(int iv) {
             double v = iv * scale;
-            if (scale >= 1) return Integer.toString((int) v);
-            return (v == Math.floor(v)) ? Integer.toString((int) v) : String.format("%.1f", v);
+            if (scale >= 1) return Integer.toString((int) Math.round(v));
+            int decimals = scale >= 0.1 ? 1 : (scale >= 0.01 ? 2 : 3);
+            String s = String.format(java.util.Locale.ROOT, "%." + decimals + "f", v);
+            if (s.contains(".")) s = s.replaceAll("0+$", "").replaceAll("\\.$", "");
+            return s;
         }
 
         /** 实际参数值（刻度 × scale）。 */

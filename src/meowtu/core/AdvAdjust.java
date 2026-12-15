@@ -413,6 +413,23 @@ public final class AdvAdjust {
         return out;
     }
 
+    /** 智能优化：以未调节的底图算目标值并直接设定（不是在当前效果上叠增量——
+     *  叠增量会让对比度一路冲到上限、曝光/色温来回振荡）。重复点击目标不变，
+     *  与当前值足够接近时直接停手。入参 base 必须是未叠加当前参数的底图合成。
+     *  @return 是否真的改了参数 */
+    public static boolean applySmartOptimize(AdjustParams p, BufferedImage base) {
+        double[] d = smartOptimize(base);
+        double[][] pairs = {{p.exposure, d[0]}, {p.contrast, d[2]}, {p.temperature, d[3]},
+                {p.saturation, d[5]}, {p.highlights, d[7]}, {p.shadows, d[8]}};
+        boolean close = Math.abs(pairs[0][0] - pairs[0][1]) < 0.03;
+        for (int i = 1; i < pairs.length; i++) close &= Math.abs(pairs[i][0] - pairs[i][1]) < 1.5;
+        if (close) return false;
+        p.exposure = d[0]; p.contrast = d[2]; p.temperature = d[3];
+        p.saturation = d[5]; p.highlights = d[7]; p.shadows = d[8];
+        p.clampAll();
+        return true;
+    }
+
     private static double pct(int[] hist, long total, double p) {
         double need = total * p;
         long acc = 0;

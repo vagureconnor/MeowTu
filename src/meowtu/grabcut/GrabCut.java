@@ -48,6 +48,14 @@ public final class GrabCut {
         applyMarks(mask, w, h, bgMarks, BGD);
         applyMarks(mask, w, h, fgMarks, FGD);
 
+        // 均匀色/近均匀图：前背景颜色模型无从区分，图割会把整框判成背景（全透明）。
+        // 此时诚实兜底：框内即主体（画笔硬约束照常），不假装分割成功。
+        if (nearUniform(cr, cg, cb, mask)) {
+            int[] out = new int[n];
+            for (int i = 0; i < n; i++) out[i] = isFg(mask[i]) ? 255 : 0;
+            return feather(out, w, h, 1);
+        }
+
         double beta = calcBeta(cr, cg, cb, w, h);
 
         Gmm bgGmm = new Gmm(), fgGmm = new Gmm();
@@ -70,7 +78,14 @@ public final class GrabCut {
 
         // 二值结果 → 引导滤波细化 → 小半径羽化 → 回填硬约束
         int[] bin = new int[n];
-        for (int i = 0; i < n; i++) bin[i] = isFg(mask[i]) ? 255 : 0;
+        int fgCount = 0;
+        for (int i = 0; i < n; i++) { bin[i] = isFg(mask[i]) ? 255 : 0; if (bin[i] > 0) fgCount++; }
+        if (fgCount == 0) { // 分割全灭时兜底为框选区域，避免交付全透明图
+            for (int i = 0; i < n; i++) {
+                int x = i % w, y = i / w;
+                bin[i] = (x >= rc.x && x < rc.x + rc.width && y >= rc.y && y < rc.y + rc.height) ? 255 : 0;
+            }
+        }
         int[] refined = GuidedFilter.filter(img, bin, 6, 0.01);
         int[] out = feather(refined, w, h, 1);
         for (int i = 0; i < n; i++) {
@@ -81,6 +96,24 @@ public final class GrabCut {
     }
 
     private static boolean isFg(int m) { return m == FGD || m == PR_FGD; }
+
+    /** 框内/框外平均色几乎相同且整体方差极低 = 无可分割的颜色信息。 */
+    private static boolean nearUniform(double[] cr, double[] cg, double[] cb, int[] mask) {
+        double[] sumIn = new double[3], sumOut = new double[3];
+        long nIn = 0, nOut = 0;
+        for (int i = 0; i < mask.length; i++) {
+            if (isFg(mask[i])) { sumIn[0] += cr[i]; sumIn[1] += cg[i]; sumIn[2] += cb[i]; nIn++; }
+            else { sumOut[0] += cr[i]; sumOut[1] += cg[i]; sumOut[2] += cb[i]; nOut++; }
+        }
+        if (nIn == 0 || nOut == 0) return true;
+        double diff = 0;
+        for (int c = 0; c < 3; c++) diff += Math.abs(sumIn[c] / nIn - sumOut[c] / nOut);
+        if (diff > 12) return false;
+        double mean = (sumIn[0] + sumOut[0]) / (nIn + nOut);
+        double var = 0;
+        for (int i = 0; i < mask.length; i += 7) var += (cr[i] - mean) * (cr[i] - mean);
+        return var / Math.max(1, mask.length / 7) < 25;
+    }
 
     private static Rectangle clampRect(Rectangle rect, int w, int h) {
         if (rect == null) return new Rectangle(0, 0, w, h);

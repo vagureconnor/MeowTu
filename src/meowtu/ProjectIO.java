@@ -77,6 +77,7 @@ public final class ProjectIO {
         m.put("curves", curvesToJson(l.curves));
         m.put("filter", l.filter);
         m.put("filterParams", doublesToJson(l.filterParams));
+        m.put("filterStrength", l.filterStrength);
         m.put("adj", l.adj == null ? null : AdvAdjust.toMap(l.adj));
         m.put("style", l.style);
         m.put("lut", lutToJson(l.lut));
@@ -124,6 +125,8 @@ public final class ProjectIO {
             @SuppressWarnings("unchecked") Map<String, Object> lm = (Map<String, Object>) ((List<?>) lo).get(i);
             states.add(layerFromJson(lm, false));
         }
+        // 解析全部成功后才入历史栈：坏配方不污染撤销栈
+        ed.pushHistorySnapshot("套用配方");
         for (int i = 0; i < n; i++) {
             Editor.Layer src = states.get(i), dst = ed.layerAt(i);
             dst.visible = src.visible;
@@ -133,6 +136,7 @@ public final class ProjectIO {
             for (int ch = 0; ch < 4; ch++) dst.curves.setPoints(ch, src.curves.points(ch));
             dst.filter = src.filter;
             dst.filterParams = src.filterParams;
+            dst.filterStrength = src.filterStrength;
             dst.adj = src.adj;
             dst.lut = src.lut;
             if (!dst.kind.equals("adj")) dst.style = src.style;
@@ -157,6 +161,7 @@ public final class ProjectIO {
         curvesFromJson(l.curves, castMap(lm.get("curves")));
         l.filter = str(lm.get("filter"), null);
         l.filterParams = doublesFromJson(lm.get("filterParams"));
+        l.filterStrength = Math.max(0, Math.min(1, num(lm.get("filterStrength"), 1)));
         Object adj = lm.get("adj");
         l.adj = adj instanceof Map ? AdvAdjust.fromMap(castMap(adj)) : null;
         Object style = lm.get("style");

@@ -167,10 +167,10 @@
   /** 生成 R/G/B 三条 256 级 LUT：曝光、电平（黑白场）、亮度、对比度、色温/色调增益（移植 buildChannelLuts）。 */
   function buildChannelLuts(p) {
     var ev = Math.pow(2.0, p.exposure);
-    var inBlack = Math.max(0, p.blacks) / 100.0 * 0.28 - Math.min(0, p.blacks) / 100.0 * 0.06;
-    var inWhite = 1.0 - Math.max(0, p.whites) / 100.0 * 0.28 + Math.min(0, p.whites) / 100.0 * 0.06;
-    var lift = Math.max(0, -p.blacks) / 100.0 * 0.12;
-    var ceil = 1.0 - Math.max(0, -p.whites) / 100.0 * 0.12;
+    var inBlack = Math.max(0, p.blacks) / 100.0 * 0.28 - Math.min(0, p.blacks) / 100.0 * 0.10;
+    var inWhite = 1.0 - Math.max(0, p.whites) / 100.0 * 0.28 + Math.min(0, p.whites) / 100.0 * 0.10;
+    var lift = Math.max(0, -p.blacks) / 100.0 * 0.30;
+    var ceil = 1.0 - Math.max(0, -p.whites) / 100.0 * 0.30;
     var bri = p.brightness / 100.0 * 0.28;
     var con = p.contrast / 100.0;
     var conK = con >= 0 ? 1 + con * 1.6 : 1 + con * 0.85;
@@ -239,7 +239,7 @@
   function applyClarity(px, w, h, clarity) {
     var radius = Math.max(4, Math.floor(Math.min(w, h) / 48));
     var blur = gaussianBlur(px, w, h, radius);
-    var amt = clarity / 100.0 * 1.4;
+    var amt = clarity / 100.0 * 2.6;
     var out = new Uint32Array(px.length);
     for (var i = 0; i < px.length; i++) {
       var ca = px[i], cb = blur[i];
@@ -259,7 +259,7 @@
   /** 锐化：半径 1 盒式模糊的 USM（移植 applySharpen）。 */
   function applySharpen(px, w, h, sharpen) {
     var blur = boxBlur(px, w, h, 1);
-    var amt = sharpen / 100.0 * 1.6;
+    var amt = sharpen / 100.0 * 3.0;
     var out = new Uint32Array(px.length);
     for (var i = 0; i < px.length; i++) {
       var ca = px[i], cb = blur[i];
@@ -499,7 +499,7 @@
   // 数值口径：通道值用 0..1 浮点；可分离模式逐通道，非分离模式（hue/saturation/color/
   // luminosity）用 W3C Compositing and Blending 的 Lum/Sat/SetLum/SetSat/ClipColor 辅助函数，
   // darkerColor/lighterColor 按三通道总和比较（Photoshop 口径）。
-  // dissolve（溶解）在 Photoshop 里是按 alpha 随机抖动，本实现以 normal 近似（设计允许）。
+  // dissolve（溶解）：按有效 alpha 做确定性哈希抖动——alpha 越低，留下的像素越稀疏（Photoshop 口径）。
   // subtract 取 clamp(Cb-Cs)（Wikipedia/GIMP 口径）；divide 取 Cb/Cs 钳制（Cs=0 时为 1）。
 
   var BLEND_MODE_LIST = [
@@ -612,12 +612,20 @@
    *   αs = 源alpha × opacity；αo = αs + αb(1-αs)
    *   Co = [αs(1-αb)Cs + αs·αb·B(Cb,Cs) + (1-αs)αb·Cb] / αo
    */
-  function blendCompositeInto(accData, srcData, mode, opacity, mb) {
+  function blendCompositeInto(accData, srcData, mode, opacity, mb, width) {
     var n = accData.length;
+    var bw = width || 0;
     for (var i = 0; i < n; i += 4) {
       // 图层蒙版调制有效 alpha（PhotoCraft 口径：sa = 源alpha × opacity × 蒙版灰度，doc/lib.rs LayerMask）
       var as = srcData[i + 3] / 255 * opacity * (mb ? mb[i >> 2] / 255 : 1);
       if (as <= 0) continue;
+      if (mode === 'dissolve' && as < 1) {
+        var px = bw ? (i >> 2) % bw : (i >> 2), py = bw ? Math.floor((i >> 2) / bw) : 0;
+        var hn = Math.imul(px + 1, 0x9E3779B1) ^ Math.imul(py + 1, 0x85EBCA6B);
+        hn ^= hn >>> 13; hn = Math.imul(hn, 0xC2B2AE35); hn ^= hn >>> 16;
+        if ((hn >>> 0) / 4294967295 >= as) continue; // 抖动丢弃：露出下层
+        as = 1; // 留下的像素按不透明合成
+      }
       var ab = accData[i + 3] / 255;
       var cb = [accData[i] / 255, accData[i + 1] / 255, accData[i + 2] / 255];
       var cs = [srcData[i] / 255, srcData[i + 1] / 255, srcData[i + 2] / 255];
@@ -766,9 +774,9 @@
       return !!(AJ && L.adj && AJ.isActive(L.adj));
     }
 
-    /** 层的管线（调节→曲线→adj→LUT，不含滤镜）是否非恒等——调整层是否「有事可做」。 */
+    /** 层的管线（调节→曲线→adj→LUT→滤镜）是否非恒等——调整层是否「有事可做」。 */
     function layerEditsActive(L) {
-      return !paramsIsIdentity(L.params) || !!L.curveLuts || hasAdjActive(L) || lutActive(L.lut);
+      return !paramsIsIdentity(L.params) || !!L.curveLuts || hasAdjActive(L) || lutActive(L.lut) || !!L.filter;
     }
 
     function copyJSON(o) { return o ? JSON.parse(JSON.stringify(o)) : null; }
@@ -1005,7 +1013,7 @@
 
     /** 把一摞图层（自下而上）合成为一张画布（不含编辑器级文字）。
      *  调整层（翻译 PhotoCraft compose 的 Adjustment 分支）：无自有像素，把自己的管线
-     *  （调节→曲线→adj，不含滤镜）作用于「其下已合成结果」，再按不透明度 blend back：
+     *  （调节→曲线→adj→LUT→滤镜）作用于「其下已合成结果」，再按不透明度 blend back：
      *  out = backdrop×(1-k) + adjusted×k（仅 RGB，背景 alpha 不变），k = opacity。 */
     function compositeStack(stack, w, h, preview) {
       var out = makeCanvas(w, h);
@@ -1019,7 +1027,7 @@
           if (!layerEditsActive(L)) continue;
           var bc = makeCanvas(w, h);
           bc.getContext('2d').putImageData(acc, 0, 0);
-          var ac = runPipeline(bc, L.params, L.curveLuts, null, null, L.adj, L.lut);
+          var ac = runPipeline(bc, L.params, L.curveLuts, L.filter, L.filterParams, L.adj, L.lut);
           var ax = (ac === bc ? bc : ac).getContext('2d', { willReadFrequently: true });
           var ajd = ax.getImageData(0, 0, w, h).data;
           var k = L.opacity, u = 1 - k;
@@ -1041,7 +1049,7 @@
           // 层之下：投影 → 外发光 → 外侧描边（PhotoCraft effects 的栈序）。
           // 源项目里层不透明度作用于整个效果栈，此处以缩放外部油漆不透明度近似。
           for (var ei = 0; ei < paints.ext.length; ei++) {
-            blendCompositeInto(ad, paints.ext[ei].data, paints.ext[ei].mode, L.opacity, null);
+            blendCompositeInto(ad, paints.ext[ei].data, paints.ext[ei].mode, L.opacity, null, w);
           }
           if (paints.int.length) {
             // 层之上：叠加类 → 光泽 → 内发光 → 内阴影 → 内侧描边 → 斜面；
@@ -1049,12 +1057,12 @@
             var keepA = new Uint8Array(w * h);
             for (var ai = 0, aj = 3; ai < keepA.length; ai++, aj += 4) keepA[ai] = sd[aj];
             for (var ii = 0; ii < paints.int.length; ii++) {
-              blendCompositeInto(sd, paints.int[ii].data, paints.int[ii].mode, 1, null);
+              blendCompositeInto(sd, paints.int[ii].data, paints.int[ii].mode, 1, null, w);
             }
             for (var bi = 0, bj = 3; bi < keepA.length; bi++, bj += 4) sd[bj] = keepA[bi];
           }
         }
-        blendCompositeInto(ad, sd, L.blendMode, L.opacity, mb);
+        blendCompositeInto(ad, sd, L.blendMode, L.opacity, mb, w);
       }
       octx.putImageData(acc, 0, 0);
       return out;
@@ -1545,9 +1553,11 @@
 
       /** 重置活动层全部预览调节：参数归零 + 曲线恢复恒等（滤镜保留，与旧版一致）。 */
       resetAdjust: function () {
+        // 「重置全部」：调节+曲线+高级调整+滤镜+LUT 一并清掉，不留残余效果
         params = freshParams();
         curvePts = freshCurvePoints();
         curveLuts = null;
+        adjState = null; lutState = null; activeFilter = null; filterParams = null;
         bindActive();
         render();
         return editor;
@@ -2419,7 +2429,8 @@
 
       // ----- 修图配方（.meowtu-recipe：只存各层编辑状态，不含像素） -----
 
-      /** 导出配方：以快照为蓝本剥掉像素（canvas/蒙版不进配方），其余层状态字段与工程文件同构。 */
+      /** 导出配方：以快照为蓝本剥掉像素 canvas；蒙版以 PNG dataURL 随配方走（套用时按目标尺寸缩放），
+       *  其余层状态字段与工程文件同构。 */
       exportRecipe: function () {
         if (!layers.length) return null;
         var s = snapshotState();
@@ -2429,7 +2440,8 @@
             return {
               kind: sl.kind, visible: sl.visible, opacity: sl.opacity, blendMode: sl.blendMode,
               params: sl.params, curves: sl.curves, filter: sl.filter,
-              filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut
+              filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut,
+              mask: sl.mask ? sl.mask.toDataURL('image/png') : null, maskEnabled: sl.maskEnabled
             };
           })
         };
@@ -2447,7 +2459,13 @@
           var rl = recipe.layers[v];
           if (!rl || !rl.params || !rl.curves) throw new Error('配方文件已损坏，无法打开');
         }
-        if (!layers.length) return { applied: 0, total: recipe.layers.length };
+        if (!layers.length) return Promise.resolve({ applied: 0, total: recipe.layers.length, masks: 0 });
+        // 蒙版随配方走：先解码（旧配方无 mask 字段 = 不动目标蒙版，返回值 legacyMasks 告知界面提示）
+        var legacyMasks = recipe.layers.some(function (rl2) { return !('mask' in rl2); });
+        var maskJobs = recipe.layers.map(function (rl3) {
+          return (typeof rl3.mask === 'string') ? decodeDataURL(rl3.mask) : Promise.resolve(null);
+        });
+        return Promise.all(maskJobs).then(function (maskCanvases) {
         beginDiscrete('应用配方');
         var n = Math.min(recipe.layers.length, layers.length);
         for (var i = 0; i < n; i++) {
@@ -2473,10 +2491,20 @@
           L.adj = copyJSON(sl.adj);
           L.lut = copyJSON(sl.lut);
           if (L.kind !== 'adj') L.style = copyJSON(sl.style);
+          if ('mask' in sl) {
+            if (maskCanvases[i]) {
+              var mc = makeCanvas(docW, docH);
+              mc.getContext('2d').drawImage(maskCanvases[i], 0, 0, docW, docH);
+              setLayerMask(L, mc);
+            } else setLayerMask(L, null);
+            L.maskEnabled = sl.maskEnabled !== false;
+          }
         }
         pullActive();
         endDiscrete();
-        return { applied: n, total: recipe.layers.length };
+        return { applied: n, total: recipe.layers.length,
+                 masks: maskCanvases.slice(0, n).filter(Boolean).length, legacyMasks: legacyMasks };
+        });
       },
 
       /** 活动层全分辨率「已生效」画布（抠图取输入用：只抠活动层）。 */

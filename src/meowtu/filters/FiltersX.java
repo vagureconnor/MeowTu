@@ -254,24 +254,28 @@ public final class FiltersX {
 
     // ================= 模糊家族 =================
 
-    /** 动感模糊：沿 angle 方向在 [-distance/2, +distance/2] 上等距采样求均值（距离>48 时等距抽样，同 web）。 */
+    /** 动感模糊：沿 angle 方向采样求均值。采样点数封顶 25 + 最近邻取样，
+     *  distance 拉到 2000 也不再秒级卡顿（视觉上仍是连续拖影）。 */
     private static Ch fMotionBlur(Ch ch, int w, int h, double[] p) {
         int dist = (int) Math.round(p[0]);
         if (dist <= 0) return ch.copy();
         Ch out = new Ch(w * h);
         double rad = p[1] * Math.PI / 180, dx = Math.cos(rad), dy = Math.sin(rad);
-        int steps = Math.min(dist, 48);
+        int steps = Math.min(dist, 24);
+        int[] ox = new int[steps + 1], oy = new int[steps + 1];
+        for (int t = 0; t <= steps; t++) {
+            double fr = (t / (double) steps - 0.5) * dist;
+            ox[t] = (int) Math.round(dx * fr); oy[t] = (int) Math.round(dy * fr);
+        }
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             int i = y * w + x;
-            double sr = 0, sg = 0, sb = 0;
+            int sr = 0, sg = 0, sb = 0;
             for (int t = 0; t <= steps; t++) {
-                double f = (t / (double) steps - 0.5) * dist;
-                sr += sampleCh(ch.r, w, h, x + dx * f, y + dy * f);
-                sg += sampleCh(ch.g, w, h, x + dx * f, y + dy * f);
-                sb += sampleCh(ch.b, w, h, x + dx * f, y + dy * f);
+                int j = clampIdx(y + oy[t], h) * w + clampIdx(x + ox[t], w);
+                sr += ch.r[j]; sg += ch.g[j]; sb += ch.b[j];
             }
             int cnt = steps + 1;
-            out.r[i] = clampD(sr / cnt); out.g[i] = clampD(sg / cnt); out.b[i] = clampD(sb / cnt);
+            out.r[i] = (sr + cnt / 2) / cnt; out.g[i] = (sg + cnt / 2) / cnt; out.b[i] = (sb + cnt / 2) / cnt;
         }
         return out;
     }
@@ -297,11 +301,42 @@ public final class FiltersX {
         return out;
     }
 
-    /** 表面模糊（保边）：可分离双边近似——先横后纵各一遍一维双边，权重由明度差决定（三通道共用）。 */
+    /** 表面模糊（保边）：可分离双边近似——先横后纵各一遍一维双边，权重由明度差决定（三通道共用）。
+     *  半径 >16 时先降采样再算再放大（大半径下保边差异肉眼难辨，速度从秒级降到帧级）。 */
     private static Ch fSurfaceBlur(Ch ch, int w, int h, double[] p) {
+        int r = Math.max(1, (int) Math.round(p[0]));
+        if (r > 16 && w > 64 && h > 64) {
+            int f = (int) Math.ceil(r / 16.0);
+            int sw = Math.max(8, w / f), sh = Math.max(8, h / f);
+            Ch small = new Ch(sw * sh);
+            for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) {
+                int i = Math.min(h - 1, y * f + f / 2) * w + Math.min(w - 1, x * f + f / 2);
+                small.r[y * sw + x] = ch.r[i]; small.g[y * sw + x] = ch.g[i]; small.b[y * sw + x] = ch.b[i];
+            }
+            Ch blurred = fSurfaceBlurDirect(small, sw, sh, new double[]{Math.max(1, r / (double) f), p[1]});
+            Ch out = new Ch(w * h);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                double fx = x / (double) f, fy = y / (double) f;
+                int i = y * w + x;
+                out.r[i] = clampD(sampleCh(blurred.r, sw, sh, fx, fy));
+                out.g[i] = clampD(sampleCh(blurred.g, sw, sh, fx, fy));
+                out.b[i] = clampD(sampleCh(blurred.b, sw, sh, fx, fy));
+            }
+            return out;
+        }
+        return fSurfaceBlurDirect(ch, w, h, p);
+    }
+
+    private static Ch fSurfaceBlurDirect(Ch ch, int w, int h, double[] p) {
         int n = w * h;
         int r = Math.max(1, (int) Math.round(p[0]));
         double T = Math.max(1, p[1]);
+        // 明度差 -> 权重 查表（差以 0.25 为步进量化），内层循环免除法
+        float[] wLut = new float[1025];
+        for (int i = 0; i < wLut.length; i++) {
+            double d = i * 0.25;
+            wLut[i] = d >= T ? 0f : (float) (1 - d / T);
+        }
         double[] sR = new double[n], sG = new double[n], sB = new double[n], lumA = new double[n];
         for (int i = 0; i < n; i++) {
             sR[i] = ch.r[i]; sG[i] = ch.g[i]; sB[i] = ch.b[i];
@@ -311,11 +346,11 @@ public final class FiltersX {
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             int i = y * w + x;
             double c = lumA[i], ws = 0, sr = 0, sg = 0, sb = 0;
-            for (int dx = -r; dx <= r; dx++) {
-                int j = y * w + clampIdx(x + dx, w);
-                double d = Math.abs(lumA[j] - c);
-                if (d >= T) continue;
-                double wt = 1 - d / T;
+            int x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+            for (int xx = x0; xx <= x1; xx++) {
+                int j = y * w + xx;
+                float wt = wLut[Math.min(1024, (int) (Math.abs(lumA[j] - c) * 4))];
+                if (wt == 0) continue;
                 ws += wt; sr += sR[j] * wt; sg += sG[j] * wt; sb += sB[j] * wt;
             }
             tR[i] = sr / ws; tG[i] = sg / ws; tB[i] = sb / ws;
@@ -325,11 +360,11 @@ public final class FiltersX {
         for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
             int i = y * w + x;
             double c2 = tL[i], ws = 0, sr = 0, sg = 0, sb = 0;
-            for (int dy = -r; dy <= r; dy++) {
-                int j = clampIdx(y + dy, h) * w + x;
-                double d = Math.abs(tL[j] - c2);
-                if (d >= T) continue;
-                double wt = 1 - d / T;
+            int y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+            for (int yy = y0; yy <= y1; yy++) {
+                int j = yy * w + x;
+                float wt = wLut[Math.min(1024, (int) (Math.abs(tL[j] - c2) * 4))];
+                if (wt == 0) continue;
                 ws += wt; sr += tR[j] * wt; sg += tG[j] * wt; sb += tB[j] * wt;
             }
             out.r[i] = clampD(sr / ws); out.g[i] = clampD(sg / ws); out.b[i] = clampD(sb / ws);

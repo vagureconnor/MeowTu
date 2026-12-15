@@ -557,7 +557,7 @@
     // 二值结果 → 引导滤波细化 → 小半径羽化 → 回填硬约束
     var bin = new Float64Array(n);
     for (i = 0; i < n; i++) bin[i] = isFg(mask[i]) ? 255 : 0;
-    var refined = guidedFilter(cr, cg, cb, bin, w, h, 6, 0.01);
+    var refined = guidedFilter(cr, cg, cb, bin, w, h, 2, 0.001);
     var out = feather(refined, w, h, 1);
     for (i = 0; i < n; i++) {
       if (mask[i] === BGD) out[i] = 0;
@@ -652,6 +652,13 @@
     var alphaFull = (sw === W && sh === H)
       ? alphaSmall
       : upscaleBilinear(alphaSmall, sw, sh, W, H);
+    // 收紧过渡带：放大插值会把边缘摊成 ~20px 光晕；陡化 alpha 曲线并略向内收，
+    // 过渡压到约 2-4px，同时去掉边缘一圈背景色污染。
+    for (var ai = 0; ai < alphaFull.length; ai++) {
+      var av = alphaFull[ai] / 255;
+      av = (av - 0.52) * 2.4 + 0.5;
+      alphaFull[ai] = (av < 0 ? 0 : (av > 1 ? 1 : av)) * 255;
+    }
 
     var outData = new Uint8ClampedArray(data.length);
     for (var i = 0, p = 0; i < W * H; i++, p += 4) {

@@ -247,20 +247,18 @@
     }
     var mean = sum / total / 255, p1 = pct(0.01), p99 = pct(0.99), span = p99 - p1;
     function cap(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    // 曝光：把平均亮度拉向 0.46（log2 域），最多 ±1 档
-    if (mean > 0.01) out.exposure = cap(Math.log2(0.46 / mean), -1, 1);
-    // 对比度：亮度跨度不足时拉开（只加不减）
-    if (span < 0.98) out.contrast = cap((0.98 / Math.max(0.1, span) - 1) * 55, 0, 45);
-    // 发灰（跨度小）时顺带补一点饱和度
-    if (span < 0.75) out.saturation = cap((0.75 - span) * 40, 0, 20);
-    // 阴影/高光：欠曝提阴影，过曝压高光，黑场上浮（雾）时压黑场由 blacks 承担不在此列
-    if (mean < 0.3) out.shadows = cap((0.3 - mean) * 160, 0, 35);
-    if (p99 < 0.9 && mean < 0.55) out.highlights = cap((0.9 - p99) * 120, 0, 30);
-    if (mean > 0.62) out.highlights = -cap((mean - 0.62) * 150, 0, 35);
+    // 温和口径：只纠正明显问题，每项封顶且留死区，正常照片几乎不动（避免一键顶格重口味）
+    if (mean > 0.01 && (mean < 0.30 || mean > 0.62))
+      out.exposure = cap(Math.log2(0.46 / mean) * 0.55, -0.55, 0.55);
+    if (span < 0.82) out.contrast = cap((0.82 / Math.max(0.1, span) - 1) * 34, 0, 22);
+    if (span < 0.62) out.saturation = cap((0.62 - span) * 26, 0, 12);
+    if (mean < 0.26) out.shadows = cap((0.26 - mean) * 110, 0, 20);
+    if (p99 < 0.82 && mean < 0.5) out.highlights = cap((0.82 - p99) * 70, 0, 16);
+    if (mean > 0.66) out.highlights = -cap((mean - 0.66) * 100, 0, 20);
     // 色温：按三通道均值差估偏色（红高蓝低 = 偏暖 → 降色温纠正）
     var mr = 0, mg = 0, mb = 0, tr = 0, tg = 0, tb = 0;
     for (i = 0; i < 256; i++) { tr += hist.r[i]; mr += hist.r[i] * i; tg += hist.g[i]; mg += hist.g[i] * i; tb += hist.b[i]; mb += hist.b[i] * i; }
-    if (tr && tb) out.temperature = cap(((mb / tb) - (mr / tr)) / 255 * 180, -25, 25);
+    if (tr && tb) { var td = ((mb / tb) - (mr / tr)) / 255 * 120; out.temperature = Math.abs(td) < 4 ? 0 : cap(td, -16, 16); }
     return out;
   }
 

@@ -51,11 +51,9 @@ public class HistoryPanel extends JPanel {
         syncing = true;
         try {
             model.clear();
-            int u = editor.undoDepth(), r = editor.redoDepth();
-            for (int i = 0; i < u; i++) model.addElement("步骤（可撤销 " + (u - i) + "）");
-            model.addElement("▶ 当前状态");
-            for (int i = 0; i < r; i++) model.addElement("步骤（可重做 " + (i + 1) + "）");
-            if (u + r + 1 > 0) list.setSelectedIndex(u);
+            int u = editor.undoDepth();
+            for (String label : editor.historyLabels()) model.addElement(label);
+            if (model.size() > 0) list.setSelectedIndex(u);
         } finally {
             syncing = false;
         }

@@ -20,7 +20,7 @@ const FILTER_OPS = {
 bw: () => ({ id: 'bw', params: null}),
 denoise: d => ({ id: 'medianDenoise', params: { radius: d >= 25? 2: 1}}),
 grain: d => ({ id: 'addNoise', params: { amount: clamp(Math.round(d * 1.2), 4, 120), monochrome: 1}}),
-blur: d => ({ id: 'gaussianBlur', params: { radius: clamp(1 + d *.12, 1, 12)}}),
+blur: d => ({ id: 'gaussianBlur', params: { radius: clamp(3 + d *.5, 3, 30)}}),
 skinSmooth: d => ({ id: 'surfaceBlur', params: { radius: clamp(Math.round(2 + d *.1), 2, 12), threshold: 18}}),
 };
 // 自定义像素 op（引擎参数表达不了的：按颜色亲和加权，权重 0 时不动，避免整片染色）
@@ -70,7 +70,7 @@ for (const o of parsed.ops || []) {
 const rl = REGION_LABEL[o.region] || '全图';
 if (o.reset) {
 P.resets.push(o);
-P.lines.push(o.op === 'all'? '恢复全部调节': (rl === '全图'? '': rl) + (PARAM_LABEL[o.op] || o.op) + '恢复默认');
+P.lines.push(o.op === 'all'? '恢复全部调节（含滤镜与电影调色）': (rl === '全图'? '': rl) + (PARAM_LABEL[o.op] || OP_LABEL[o.op] || '该效果') + '恢复默认');
 P.count++; continue;
 }
 const regional =!!(MASK_OF[o.region] || o.region === 'background');
@@ -96,7 +96,7 @@ jobFor(regional? o.region: 'global').custom.push({ op: o.op, delta: o.delta});
 P.lines.push(rl + OP_LABEL[o.op] + ' +' + o.delta);
 P.count++; continue;
 }
-P.lines.push(rl + (o.op || '') + '（暂无法执行）');
+P.lines.push(rl + (OP_LABEL[o.op] || PARAM_LABEL[o.op] || '该效果') + '（暂无法执行）');
 }
 return P;
 }
@@ -104,7 +104,7 @@ return P;
 /* ---------- 区域掩膜（自研口径） ---------- */
 function regionMask(imgData, region, w, h) {
 const M = g.MTMasks; if (!M) return null;
-const rad = Math.max(1, Math.round(Math.min(w, h) *.03));
+const rad = Math.max(2, Math.min(8, Math.round(Math.min(w, h) *.008)));
 if (region === 'background') {
 // 主体 = 肤色区域；图里几乎没有肤色时兜底取中央椭圆（自研假设：主体在中央）
 const skin = M.skin(imgData);
@@ -167,7 +167,15 @@ const zero = {}; for (const k in PARAM_LABEL) zero[k] = 0;
 ed.setAdjust(zero);
 ed.setCurves({ rgb: [[0, 0], [255, 255]], r: [[0, 0], [255, 255]], g: [[0, 0], [255, 255]], b: [[0, 0], [255, 255]]});
 ed.setAdj(null); ed.setFilterLive(null);
+if (ed.setLutLive) ed.setLutLive(null);
 } else if (PARAM_LABEL[r.op]) ed.setAdjust({ [r.op]: 0});
+else if (FILTER_OPS[r.op]) {
+  const fid = FILTER_OPS[r.op](0).id;
+  if (ed.getFilter && ed.getFilter() === fid) ed.setFilterLive(null);
+} else if (COMPOSITE[r.op]) {
+  const zero = {}; for (const k in COMPOSITE[r.op](1)) zero[k] = 0;
+  ed.setAdjust(zero);
+} else if (CUSTOM[r.op]) done--; // 已烘焙进像素的区域效果无法单独取消（用撤销），不冒充已执行
 }
 const merged = {};
 const cur = ed.getAdjust();

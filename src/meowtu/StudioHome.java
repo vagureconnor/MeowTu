@@ -10,7 +10,13 @@ import java.util.Random;
 /** 启动页与离线演示素材。 */
 final class StudioHome extends JPanel {
     private static final long serialVersionUID = 1L;
-    private final BufferedImage scene = landscape();
+    private final BufferedImage scene = samplePhoto();
+
+    /** 示例图：真实摄影（内嵌），解码失败才回退程序绘制风景。 */
+    static BufferedImage samplePhoto() {
+        BufferedImage img = SamplePhoto.load();
+        return img != null ? img : landscape();
+    }
 
     StudioHome(Runnable open, Runnable project, Runnable sample) {
         super(new GridBagLayout());
@@ -27,7 +33,7 @@ final class StudioHome extends JPanel {
         card.add(Box.createVerticalStrut(10));
         card.add(action("继续编辑工程", project, false));
         card.add(Box.createVerticalStrut(10));
-        card.add(action("体验示例  ·  暮色湖畔", sample, false));
+        card.add(action("体验示例  ·  山湖日落", sample, false));
         JPanel art = new JPanel(new BorderLayout(0, 14));
         art.setOpaque(false);
         art.setBorder(BorderFactory.createEmptyBorder(30, 48, 30, 24));
@@ -40,7 +46,7 @@ final class StudioHome extends JPanel {
                 p.dispose();
             }
         });
-        art.add(label("暮色湖畔     /     1440 × 960     ·     示例作品", 13, FlatTheme.TEXT_DIM), BorderLayout.SOUTH);
+        art.add(label("山湖日落     /     " + scene.getWidth() + " × " + scene.getHeight() + "     ·     " + SamplePhoto.CREDIT, 13, FlatTheme.TEXT_DIM), BorderLayout.SOUTH);
         add(card);
         add(art);
         addComponentListener(new java.awt.event.ComponentAdapter() {

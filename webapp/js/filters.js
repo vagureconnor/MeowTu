@@ -392,16 +392,16 @@
     for (var i = 0; i < n; i++) {
       var r = ch.r[i], g = ch.g[i], b = ch.b[i];
       var sv = clampD(s[i]);
-      r = clampD(r * 0.55 + sv * 0.45);
-      g = clampD(g * 0.55 + sv * 0.45);
-      b = clampD(b * 0.55 + sv * 0.45);
+      r = clampD(r * 0.75 + sv * 0.25);
+      g = clampD(g * 0.75 + sv * 0.25);
+      b = clampD(b * 0.75 + sv * 0.25);
       var l = lum(r, g, b);
-      r = sat(r, l, 1.35);
-      g = sat(g, l, 1.35);
-      b = sat(b, l, 1.35);
-      out.r[i] = clampD(r * 1.03);
-      out.g[i] = clampD(g * 1.03);
-      out.b[i] = clampD(b * 1.03);
+      r = sat(r, l, 1.22);
+      g = sat(g, l, 1.22);
+      b = sat(b, l, 1.22);
+      out.r[i] = clampD(r * 0.84);
+      out.g[i] = clampD(g * 0.84);
+      out.b[i] = clampD(b * 0.84);
     }
     return out;
   }
@@ -419,7 +419,8 @@
               + lumAt(lm, w, h, x, y + 1) + 2 * lumAt(lm, w, h, x + 1, y + 1)
               + 128;
         var i = y * w + x;
-        var vv = v < 0 ? 0 : (v > 255 ? 255 : v); // 对应 Java clamp255(int)
+        var vv = 128 + (v - 128) * 0.45; // 增益收敛，避免边缘大面积死白/死黑过曝
+        vv = vv < 0 ? 0 : (vv > 255 ? 255 : vv);
         out.r[i] = vv; out.g[i] = vv; out.b[i] = vv;
       }
     }
@@ -506,16 +507,16 @@
     var n = w * h;
     for (var i = 0; i < n; i++) {
       var r = ch.r[i], g = ch.g[i], b = ch.b[i];
-      var gr = clampD(bl.r[i] * 1.28 + 10);
-      var gg = clampD(bl.g[i] * 1.28 + 10);
-      var gb = clampD(bl.b[i] * 1.28 + 10);
-      // screen 混合（除法对应 Java 整数除法）后与原图按 0.75 混合，避免过曝
+      var gr = clampD(bl.r[i] * 1.05 + 2);
+      var gg = clampD(bl.g[i] * 1.05 + 2);
+      var gb = clampD(bl.b[i] * 1.05 + 2);
+      // screen 混合后与原图按 0.45 混合：柔光是氛围不是漂白
       var sr = 255 - Math.floor((255 - r) * (255 - gr) / 255);
       var sg = 255 - Math.floor((255 - g) * (255 - gg) / 255);
       var sb = 255 - Math.floor((255 - b) * (255 - gb) / 255);
-      out.r[i] = mix(r, sr, 0.75);
-      out.g[i] = mix(g, sg, 0.75);
-      out.b[i] = mix(b, sb, 0.75);
+      out.r[i] = mix(r, sr, 0.32);
+      out.g[i] = mix(g, sg, 0.32);
+      out.b[i] = mix(b, sb, 0.32);
     }
     return out;
   }
@@ -528,10 +529,10 @@
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var i = y * w + x;
-        var cf = 1.0 + 0.22 * Math.max(0.0, 1.0 - dist2(x, y, w, h) / 1.2);
-        var r = clampD(ch.r[i] + bl.r[i] * 0.55);
-        var g = clampD(ch.g[i] + bl.g[i] * 0.55);
-        var b = clampD(ch.b[i] + bl.b[i] * 0.55);
+        var cf = 1.0 + 0.10 * Math.max(0.0, 1.0 - dist2(x, y, w, h) / 1.2);
+        var r = clampD(ch.r[i] + bl.r[i] * 0.22 * (1 - ch.r[i] / 255));
+        var g = clampD(ch.g[i] + bl.g[i] * 0.22 * (1 - ch.g[i] / 255));
+        var b = clampD(ch.b[i] + bl.b[i] * 0.22 * (1 - ch.b[i] / 255));
         out.r[i] = clampD(r * cf);
         out.g[i] = clampD(g * cf);
         out.b[i] = clampD(b * cf);
@@ -670,7 +671,8 @@
     ],
     addNoise: [
       { key: 'amount', name: '数量', min: 0.1, max: 400, def: 12.5, step: 0.5 },
-      { key: 'monochrome', name: '单色', min: 0, max: 1, def: 1, step: 1 }
+      { key: 'monochrome', name: '单色', min: 0, max: 1, def: 1, step: 1 },
+      { key: 'seed', name: '随机种子', min: 1, max: 99999, def: 77, step: 1 }
     ],
     wind: [
       { key: 'direction', name: '方向', min: 0, max: 1, def: 0, step: 1 },
@@ -678,7 +680,8 @@
     ],
     clouds: [
       { key: 'scale', name: '尺度', min: 4, max: 200, def: 60, step: 1 },
-      { key: 'contrast', name: '对比', min: 0, max: 100, def: 50, step: 1 }
+      { key: 'contrast', name: '对比', min: 0, max: 100, def: 50, step: 1 },
+      { key: 'seed', name: '随机种子', min: 1, max: 99999, def: 91, step: 1 }
     ],
     lensFlare: [
       { key: 'brightness', name: '亮度', min: 0, max: 200, def: 100, step: 1 },
@@ -1054,18 +1057,19 @@
     var out = copyChannels(ch);
     var amp = p.amount * 1.28; // 0..100 → ±128
     var mono = p.monochrome >= 0.5;
+    var sd = Math.round(p.seed || 77);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var i = y * w + x;
         if (mono) {
-          var nz = noise(x, y, 77) * amp;
+          var nz = noise(x, y, sd) * amp;
           out.r[i] = clampD(ch.r[i] + nz);
           out.g[i] = clampD(ch.g[i] + nz);
           out.b[i] = clampD(ch.b[i] + nz);
         } else {
-          out.r[i] = clampD(ch.r[i] + noise(x, y, 71) * amp);
-          out.g[i] = clampD(ch.g[i] + noise(x, y, 72) * amp);
-          out.b[i] = clampD(ch.b[i] + noise(x, y, 73) * amp);
+          out.r[i] = clampD(ch.r[i] + noise(x, y, sd + 1) * amp);
+          out.g[i] = clampD(ch.g[i] + noise(x, y, sd + 2) * amp);
+          out.b[i] = clampD(ch.b[i] + noise(x, y, sd + 3) * amp);
         }
       }
     }
@@ -1131,7 +1135,7 @@
         var fx = x / cell, fy = y / cell;
         var v = 0, a = 0.5, f = 1, tot = 0;
         for (var o = 0; o < 5; o++) {
-          v += a * valueNoise(fx * f, fy * f, 91 + o * 7);
+          v += a * valueNoise(fx * f, fy * f, Math.round(p.seed || 91) + o * 7);
           tot += a;
           a *= 0.5;
           f *= 2;
@@ -1177,9 +1181,9 @@
         var i = y * w + x;
         var ddx = x - fx, ddy = y - fy;
         var d = Math.sqrt(ddx * ddx + ddy * ddy);
-        var glow = Math.exp(-(d * d) / (glowR * glowR) * 3) * bright;
+        var glow = Math.exp(-(d * d) / (glowR * glowR) * 3) * bright * 0.55;
         var rd = (d - ringR) / ringW;
-        var ring = Math.exp(-rd * rd) * 0.35 * bright;
+        var ring = Math.exp(-rd * rd) * 0.22 * bright;
         var ar = glow * 255 + ring * 170;
         var ag = glow * 235 + ring * 165;
         var ab = glow * 200 + ring * 175;
@@ -1195,9 +1199,9 @@
             ab += ga * 255 * ghosts[g2][5];
           }
         }
-        out.r[i] = clampD(ch.r[i] + ar);
-        out.g[i] = clampD(ch.g[i] + ag);
-        out.b[i] = clampD(ch.b[i] + ab);
+        out.r[i] = clampD(ch.r[i] + ar * (1 - ch.r[i] / 255));
+        out.g[i] = clampD(ch.g[i] + ag * (1 - ch.g[i] / 255));
+        out.b[i] = clampD(ch.b[i] + ab * (1 - ch.b[i] / 255));
       }
     }
     return out;

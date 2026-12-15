@@ -37,6 +37,7 @@ public final class Lut {
         public final int size;
         public final float[] data;
         public String title = "";
+        public double[] domainMin = {0, 0, 0}, domainMax = {1, 1, 1};
         Table(int size, float[] data) { this.size = size; this.data = data; }
     }
 
@@ -140,7 +141,9 @@ public final class Lut {
         int n = t.size;
         if (n < 2 || t.data.length < n * n * n * 3) return new double[]{r, g, b};
         int m = n - 1;
-        double pr = c01(r) * m, pg = c01(g) * m, pb = c01(b) * m;
+        double pr = c01((r - t.domainMin[0]) / Math.max(1e-9, t.domainMax[0] - t.domainMin[0])) * m;
+        double pg = c01((g - t.domainMin[1]) / Math.max(1e-9, t.domainMax[1] - t.domainMin[1])) * m;
+        double pb = c01((b - t.domainMin[2]) / Math.max(1e-9, t.domainMax[2] - t.domainMin[2])) * m;
         int[] i0 = {Math.min((int) Math.floor(pr), n - 2), Math.min((int) Math.floor(pg), n - 2), Math.min((int) Math.floor(pb), n - 2)};
         double fr = pr - i0[0], fg = pg - i0[1], fb = pb - i0[2];
         // at(dr,dg,db) 索引 ((i0b+db)*n + i0g+dg)*n + i0r+dr
@@ -184,6 +187,7 @@ public final class Lut {
         if (text == null || text.trim().isEmpty()) throw new IllegalArgumentException("LUT 文件无效：文件是空的");
         int size = 0;
         String title = "";
+        double[] dMin = {0, 0, 0}, dMax = {1, 1, 1};
         java.util.List<String> rows = new java.util.ArrayList<>();
         for (String raw : text.split("\\r\\n|\\r|\\n")) {
             String line = raw.trim();
@@ -199,15 +203,24 @@ public final class Lut {
                     if (!(size >= 2 && size <= 256)) throw new IllegalArgumentException("LUT 文件无效：LUT_3D_SIZE 应为 2..256");
                     continue;
                 case "LUT_1D_SIZE": throw new IllegalArgumentException("LUT 文件无效：只支持 3D LUT（文件里是 1D）");
-                case "LUT_1D_INPUT_RANGE": case "LUT_3D_INPUT_RANGE": continue;
+                case "LUT_1D_INPUT_RANGE": case "LUT_3D_INPUT_RANGE": {
+                    String[] parts = rest.split("\\s+");
+                    if (parts.length == 2) {
+                        try {
+                            double lo = Double.parseDouble(parts[0]), hi = Double.parseDouble(parts[1]);
+                            dMin = new double[]{lo, lo, lo}; dMax = new double[]{hi, hi, hi};
+                        } catch (NumberFormatException e) { throw new IllegalArgumentException("LUT 文件无效：INPUT_RANGE 不是数字"); }
+                    }
+                    continue;
+                }
                 case "DOMAIN_MIN": case "DOMAIN_MAX": {
                     String[] parts = rest.split("\\s+");
-                    double want = head.equals("DOMAIN_MIN") ? 0 : 1;
-                    if (parts.length != 3) throw new IllegalArgumentException("LUT 文件无效：只支持 DOMAIN 范围 0..1");
-                    for (String ps : parts) {
-                        double v;
-                        try { v = Double.parseDouble(ps); } catch (NumberFormatException e) { v = Double.NaN; }
-                        if (v != want) throw new IllegalArgumentException("LUT 文件无效：只支持 DOMAIN 范围 0..1");
+                    if (parts.length != 3) throw new IllegalArgumentException("LUT 文件无效：DOMAIN 应为三个数");
+                    double[] dst = head.equals("DOMAIN_MIN") ? dMin : dMax;
+                    for (int i2 = 0; i2 < 3; i2++) {
+                        try { dst[i2] = Double.parseDouble(parts[i2]); }
+                        catch (NumberFormatException e) { throw new IllegalArgumentException("LUT 文件无效：DOMAIN 不是数字"); }
+                        if (!Double.isFinite(dst[i2])) throw new IllegalArgumentException("LUT 文件无效：DOMAIN 不是有限数");
                     }
                     continue;
                 }
@@ -230,15 +243,21 @@ public final class Lut {
                 data[i * 3 + c] = (float) c01(v);
             }
         }
+        for (int i2 = 0; i2 < 3; i2++)
+            if (!(dMax[i2] > dMin[i2])) throw new IllegalArgumentException("LUT 文件无效：DOMAIN_MAX 必须大于 DOMAIN_MIN");
         Table t = new Table(size, data);
         t.title = title;
+        t.domainMin = dMin; t.domainMax = dMax;
         return t;
     }
 
     public static String writeCube(Table t, String title) {
         StringBuilder sb = new StringBuilder();
         sb.append("TITLE \"").append(title == null || title.isEmpty() ? "MeowTu LUT" : title).append("\"\n");
-        sb.append("LUT_3D_SIZE ").append(t.size).append("\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n");
+        sb.append("LUT_3D_SIZE ").append(t.size).append("\nDOMAIN_MIN ")
+          .append(fmt((float) t.domainMin[0])).append(' ').append(fmt((float) t.domainMin[1])).append(' ').append(fmt((float) t.domainMin[2]))
+          .append("\nDOMAIN_MAX ")
+          .append(fmt((float) t.domainMax[0])).append(' ').append(fmt((float) t.domainMax[1])).append(' ').append(fmt((float) t.domainMax[2])).append("\n");
         for (int i = 0; i < t.data.length; i += 3) {
             sb.append(fmt(t.data[i])).append(' ').append(fmt(t.data[i + 1])).append(' ').append(fmt(t.data[i + 2])).append('\n');
         }
