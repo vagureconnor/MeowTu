@@ -1854,7 +1854,7 @@ $('#btnSmart').addEventListener('click', () => {
   const merged = {};
   const cur = editor.getAdjust();
   for (const k in d) {
-    if (Math.abs(d[k]) < 0.01) continue;
+    if (Math.abs(d[k]) < (k === 'exposure' ? 0.02 : 0.6)) continue; // 太小的不动也不报
     merged[k] = (cur[k] || 0) + d[k];
     parts.push(labels[k] + ' ' + (d[k] > 0 ? '+' : '') + (k === 'exposure' ? d[k].toFixed(2) : Math.round(d[k])));
   }

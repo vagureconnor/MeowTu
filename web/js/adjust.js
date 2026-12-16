@@ -232,10 +232,15 @@
   }
 
   // ================= 智能一键优化（自研：PhotoCraft 无此策略） =================
-  // 输入编辑器直方图 {r,g,b,l}（计数数组），输出 13 项调节参数的一组增量。
-  // 原则：只纠正明显问题（欠曝/过曝/发灰/偏色），正常照片增量接近 0；每项有上限。
+  // 输入编辑器直方图 {r,g,b,l} + 联合统计（satSum/satCount 平均饱和度、
+  // castR/G/B/W 判偏色加权均值），输出调节参数增量。
+  // 算法：先量图片现状（亮度中位/均值、p5-p95 跨度、暗/亮部溢出比例、
+  // 实测饱和度、中性像素偏色），再算与目标的差——差多少调多少。
+  // 全部用连续函数 + tanh 软封顶，没有阈值台阶和硬上限，所以每张图的
+  // 调整量都不同；已达标的图各项接近 0。Java 端 AdvAdjust.smartOptimize 同公式。
   function autoOptimize(hist) {
-    var out = { exposure: 0, contrast: 0, saturation: 0, shadows: 0, highlights: 0, temperature: 0 };
+    var out = { exposure: 0, contrast: 0, saturation: 0, vibrance: 0, shadows: 0,
+      highlights: 0, whites: 0, blacks: 0, temperature: 0, tint: 0, clarity: 0 };
     if (!hist || !hist.l) return out;
     var L = hist.l, total = 0, sum = 0, i;
     for (i = 0; i < 256; i++) { total += L[i]; sum += L[i] * i; }
@@ -245,20 +250,61 @@
       for (var k = 0; k < 256; k++) { acc += L[k]; if (acc >= need) return k / 255; }
       return 1;
     }
-    var mean = sum / total / 255, p1 = pct(0.01), p99 = pct(0.99), span = p99 - p1;
-    function cap(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-    // 温和口径：只纠正明显问题，每项封顶且留死区，正常照片几乎不动（避免一键顶格重口味）
-    if (mean > 0.01 && (mean < 0.30 || mean > 0.62))
-      out.exposure = cap(Math.log2(0.46 / mean) * 0.55, -0.55, 0.55);
-    if (span < 0.82) out.contrast = cap((0.82 / Math.max(0.1, span) - 1) * 34, 0, 22);
-    if (span < 0.62) out.saturation = cap((0.62 - span) * 26, 0, 12);
-    if (mean < 0.26) out.shadows = cap((0.26 - mean) * 110, 0, 20);
-    if (p99 < 0.82 && mean < 0.5) out.highlights = cap((0.82 - p99) * 70, 0, 16);
-    if (mean > 0.66) out.highlights = -cap((mean - 0.66) * 100, 0, 20);
-    // 色温：按三通道均值差估偏色（红高蓝低 = 偏暖 → 降色温纠正）
-    var mr = 0, mg = 0, mb = 0, tr = 0, tg = 0, tb = 0;
-    for (i = 0; i < 256; i++) { tr += hist.r[i]; mr += hist.r[i] * i; tg += hist.g[i]; mg += hist.g[i] * i; tb += hist.b[i]; mb += hist.b[i] * i; }
-    if (tr && tb) { var td = ((mb / tb) - (mr / tr)) / 255 * 120; out.temperature = Math.abs(td) < 4 ? 0 : cap(td, -16, 16); }
+    function soft(v, lim) { return lim * Math.tanh(v / lim); } // 软封顶：极端才渐近上限，不顶格
+    function dead(v, d) { return Math.abs(v) <= d ? 0 : v - Math.sign(v) * d; } // 小死区防无谓微调
+    var mean = sum / total / 255;
+    var p1 = pct(0.01), p5 = pct(0.05), p10 = pct(0.10), p50 = pct(0.5), p95 = pct(0.95), p99 = pct(0.99);
+    var span = p95 - p5;
+    var shadowClip = 0, highClip = 0;
+    for (i = 0; i <= 5; i++) shadowClip += L[i];
+    for (i = 250; i < 256; i++) highClip += L[i];
+    shadowClip /= total; highClip /= total;
+
+    // 曝光：均值与中位数加权（中位抗大面积天空/黑背景干扰），拉向 0.46
+    var level = 0.55 * mean + 0.45 * p50;
+    out.exposure = soft(dead(Math.log2(0.46 / Math.max(0.02, level)), 0.05) * 0.95, 1.25);
+    // 对比度：p5-p95 跨度拉向 0.80；跨度过大（生硬）略降
+    var conRaw = span <= 0.92 ? (0.80 - span) * 70 : (0.92 - span) * 40;
+    out.contrast = soft(dead(conRaw, 2), 38);
+    // 饱和度：用实测平均饱和度（不是拿跨度猜），目标约 0.34；
+    // 不足时以自然饱和度为主（护肤色）、饱和度为辅，过艳只降饱和度
+    var meanSat = hist.satCount ? hist.satSum / hist.satCount : Math.min(0.34, span * 0.45); // 无联合统计时按跨度粗估
+    var satDiff = 0.34 - meanSat;
+    if (satDiff > 0) {
+      out.vibrance = soft(dead(satDiff * 95, 2), 30);
+      out.saturation = soft(dead(satDiff * 48, 1.5), 18);
+    } else {
+      out.saturation = soft(dead(satDiff * 55, 2), 20);
+    }
+    // 阴影：暗部压死（p5 太低/溢出多）才提，图越亮提得越少
+    var shRaw = Math.max(0, 0.22 - p10) * 115 + shadowClip * 55;
+    if (mean > 0.5) shRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
+    out.shadows = soft(dead(shRaw, 1.5), 36);
+    // 高光：亮部溢出/整体过亮就压；亮部够不着才提
+    if (highClip > 0.008 || mean > 0.6) {
+      out.highlights = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 36);
+    } else {
+      out.highlights = soft(dead(Math.max(0, 0.82 - p95) * 58, 1.5), 24);
+    }
+    // 白场/黑场：白不够白提 whites，黑不够黑（发灰）压 blacks
+    out.whites = soft(dead(Math.max(0, 0.90 - p99) * 62, 1.5), 22);
+    out.blacks = soft(dead(Math.max(0, p1 - 0.05) * 150, 1.5), 26);
+    // 清晰度：只在发灰发雾（跨度小）时少量补
+    out.clarity = soft(dead(Math.max(0, 0.55 - span) * 34, 1.5), 15);
+    // 偏色：用判偏色样本的加权均值（低饱和权重高，天空蓝/草地绿已降权）；
+    // 无联合统计时退回全图均值打五折。偏暖（R>B）降色温，偏绿升色调
+    var cr, cg, cb, damp = 1;
+    if (hist.castW) {
+      cr = hist.castR / hist.castW; cg = hist.castG / hist.castW; cb = hist.castB / hist.castW;
+    } else {
+      var mr = 0, mg = 0, mb = 0, tr = 0, tg = 0, tb = 0;
+      for (i = 0; i < 256; i++) { tr += hist.r[i]; mr += hist.r[i] * i; tg += hist.g[i]; mg += hist.g[i] * i; tb += hist.b[i]; mb += hist.b[i] * i; }
+      if (tr && tg && tb) { cr = mr / tr; cg = mg / tg; cb = mb / tb; damp = 0.5; }
+    }
+    if (cr !== undefined) {
+      out.temperature = soft(dead((cb - cr) / 255 * 150 * damp, 2), 30);
+      out.tint = soft(dead((cg - (cr + cb) / 2) / 255 * 95 * damp, 2), 24);
+    }
     return out;
   }
 

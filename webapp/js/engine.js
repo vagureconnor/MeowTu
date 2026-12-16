@@ -2616,7 +2616,8 @@
       /** 基于当前预览合成的直方图（移植 Histogram.compute 的步长与口径）。 */
       getHistogram: function () {
         function zeros() { return new Array(256).fill(0); }
-        var result = { r: zeros(), g: zeros(), b: zeros(), l: zeros() };
+        var result = { r: zeros(), g: zeros(), b: zeros(), l: zeros(),
+          satSum: 0, satCount: 0, castR: 0, castG: 0, castB: 0, castW: 0, samples: 0 };
         if (!layers.length || !previewCanvas) return result;
         var w = previewCanvas.width, h = previewCanvas.height;
         var data = previewCanvas.getContext('2d', { willReadFrequently: true })
@@ -2629,6 +2630,23 @@
             var r = data[i], g = data[i + 1], b = data[i + 2];
             result.r[r]++; result.g[g]++; result.b[b]++;
             result.l[Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b)]++;
+            result.samples++;
+            var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+            if (mx > 20) { result.satSum += (mx - mn) / mx; result.satCount++; }
+            // 判偏色样本：低饱和像素权重高；天空蓝/草地绿是记忆色，降权不误判
+            var sat = mx > 0 ? (mx - mn) / mx : 0, hue = 0;
+            if (mx !== mn) {
+              var dd = mx - mn;
+              if (mx === r) hue = 60 * (((g - b) / dd) % 6);
+              else if (mx === g) hue = 60 * ((b - r) / dd + 2);
+              else hue = 60 * ((r - g) / dd + 4);
+              if (hue < 0) hue += 360;
+            }
+            var cw = (1 - sat) * (1 - sat);
+            if (sat > 0.18 && hue > 70 && hue < 260) cw *= 0.08;
+            var lumAvg = (r + g + b) / 3;
+            if (lumAvg < 15 || lumAvg > 245) cw = 0;
+            result.castR += r * cw; result.castG += g * cw; result.castB += b * cw; result.castW += cw;
           }
         }
         return result;

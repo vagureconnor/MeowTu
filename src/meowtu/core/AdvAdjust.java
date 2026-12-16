@@ -353,22 +353,18 @@ public final class AdvAdjust {
     private static double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
     private static double lum3(double[] c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }
 
-    // ================= 智能一键优化（adjust.js autoOptimize，自研策略） =================
+    // ================= 智能一键优化（与 adjust.js autoOptimize 同公式） =================
 
     /**
-     * 智能一键优化：移植 adjust.js autoOptimize。先按 engine.js getHistogram 的
-     * 口径算直方图（步长 = max(1, floor(sqrt(w*h/1e6)))，跳过全透明像素，
-     * 明度 = round(0.2126r + 0.7152g + 0.0722b)），再按其策略出增量：
-     * 曝光把平均亮度拉向 0.46（log2 域，上限 ±1 EV）；对比度只在亮度跨度
-     * （p99-p1）不足时加（上限 45）；跨度 <0.75 时补饱和（上限 20）；欠曝提
-     * 阴影（上限 35）、高光不足提 highlights（上限 30）、过曝压 highlights
-     * （上限 -35）；色温按三通道均值差估偏色（上限 ±25）。
+     * 智能一键优化：先量图片现状（亮度均值/中位、p5-p95 跨度、暗/亮部
+     * 溢出比例、实测平均饱和度、加权判偏色），再算与目标的差——
+     * 差多少调多少。全部连续函数 + tanh 软封顶，没有阈值台阶和硬上限，
+     * 每张图的调整量都不同；已达标的图各项接近 0。
      *
      * @return 与 {@link AdjustParams} 字段同序的 13 项增量数组
      *         [exposure, brightness, contrast, temperature, tint, saturation,
      *          vibrance, highlights, shadows, whites, blacks, clarity, sharpen]；
-     *         autoOptimize 实际只产出 exposure/contrast/saturation/highlights/
-     *         shadows/temperature 六项，其余恒 0。
+     *         brightness/sharpen 恒 0（亮度由曝光承担，模糊程度直方图判不了）。
      */
     public static double[] smartOptimize(BufferedImage src) {
         double[] out = new double[13];
@@ -377,55 +373,101 @@ public final class AdvAdjust {
         int[] px = Img.pixels(src);
         int[] hr = new int[256], hg = new int[256], hb = new int[256], hl = new int[256];
         int step = Math.max(1, (int) Math.floor(Math.sqrt((double) w * h / 1000000)));
+        double satSum = 0; long satCount = 0, samples = 0;
+        double castR = 0, castG = 0, castB = 0, castW = 0;
         for (int y = 0; y < h; y += step) for (int x = 0; x < w; x += step) {
             int p = px[y * w + x];
             if ((p >>> 24) == 0) continue;
             int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
             hr[r]++; hg[g]++; hb[b]++;
             hl[(int) Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b)]++;
+            samples++;
+            int mx = Math.max(r, Math.max(g, b)), mn = Math.min(r, Math.min(g, b));
+            if (mx > 20) { satSum += (double) (mx - mn) / mx; satCount++; }
+            double sat = mx > 0 ? (double) (mx - mn) / mx : 0, hue = 0;
+            if (mx != mn) {
+                double dd = mx - mn;
+                if (mx == r) hue = 60 * (((g - b) / dd) % 6);
+                else if (mx == g) hue = 60 * ((b - r) / dd + 2);
+                else hue = 60 * ((r - g) / dd + 4);
+                if (hue < 0) hue += 360;
+            }
+            double cw = (1 - sat) * (1 - sat);
+            if (sat > 0.18 && hue > 70 && hue < 260) cw *= 0.08; // 天空蓝/草地绿不参与判偏色
+            double lumAvg = (r + g + b) / 3.0;
+            if (lumAvg < 15 || lumAvg > 245) cw = 0;
+            castR += r * cw; castG += g * cw; castB += b * cw; castW += cw;
         }
-        // 以下与 autoOptimize(hist) 逐行对应（hist.l/r/g/b 即上面的直方图）
         long total = 0, sum = 0;
         for (int i = 0; i < 256; i++) { total += hl[i]; sum += (long) hl[i] * i; }
         if (total == 0) return out;
         double mean = sum / (double) total / 255;
-        double p1 = pct(hl, total, 0.01), p99 = pct(hl, total, 0.99), span = p99 - p1;
-        double exposure = 0, contrast = 0, saturation = 0, shadows = 0, highlights = 0, temperature = 0;
-        if (mean > 0.01) exposure = cap(Math.log(0.46 / mean) / Math.log(2), -1, 1);
-        if (span < 0.98) contrast = cap((0.98 / Math.max(0.1, span) - 1) * 55, 0, 45);
-        if (span < 0.75) saturation = cap((0.75 - span) * 40, 0, 20);
-        if (mean < 0.3) shadows = cap((0.3 - mean) * 160, 0, 35);
-        if (p99 < 0.9 && mean < 0.55) highlights = cap((0.9 - p99) * 120, 0, 30);
-        if (mean > 0.62) highlights = -cap((mean - 0.62) * 150, 0, 35);
+        double p1 = pct(hl, total, 0.01), p5 = pct(hl, total, 0.05), p10 = pct(hl, total, 0.10), p50 = pct(hl, total, 0.5);
+        double p95 = pct(hl, total, 0.95), p99 = pct(hl, total, 0.99);
+        double span = p95 - p5;
+        long sc = 0, hc = 0;
+        for (int i = 0; i <= 5; i++) sc += hl[i];
+        for (int i = 250; i < 256; i++) hc += hl[i];
+        double shadowClip = sc / (double) total, highClip = hc / (double) total;
+
+        double level = 0.55 * mean + 0.45 * p50;
+        out[0] = soft(dead(Math.log(0.46 / Math.max(0.02, level)) / Math.log(2), 0.05) * 0.95, 1.25);
+        double conRaw = span <= 0.92 ? (0.80 - span) * 70 : (0.92 - span) * 40;
+        out[2] = soft(dead(conRaw, 2), 38);
+        double meanSat = satCount > 0 ? satSum / satCount : 0.34;
+        double satDiff = 0.34 - meanSat;
+        if (satDiff > 0) {
+            out[6] = soft(dead(satDiff * 95, 2), 30);   // vibrance
+            out[5] = soft(dead(satDiff * 48, 1.5), 18); // saturation
+        } else {
+            out[5] = soft(dead(satDiff * 55, 2), 20);
+        }
+        double shRaw = Math.max(0, 0.22 - p10) * 115 + shadowClip * 55;
+        if (mean > 0.5) shRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
+        out[8] = soft(dead(shRaw, 1.5), 36);            // shadows
+        if (highClip > 0.008 || mean > 0.6) {
+            out[7] = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 36);
+        } else {
+            out[7] = soft(dead(Math.max(0, 0.82 - p95) * 58, 1.5), 24);
+        }
+        out[9] = soft(dead(Math.max(0, 0.90 - p99) * 62, 1.5), 22);   // whites
+        out[10] = soft(dead(Math.max(0, p1 - 0.05) * 150, 1.5), 26);  // blacks
+        out[11] = soft(dead(Math.max(0, 0.55 - span) * 34, 1.5), 15); // clarity
         long tr = 0, tg = 0, tb = 0, mr = 0, mg = 0, mb = 0;
         for (int i = 0; i < 256; i++) {
             tr += hr[i]; mr += (long) hr[i] * i;
             tg += hg[i]; mg += (long) hg[i] * i;
             tb += hb[i]; mb += (long) hb[i] * i;
         }
-        if (tr != 0 && tb != 0) temperature = cap(((mb / (double) tb) - (mr / (double) tr)) / 255 * 180, -25, 25);
-        out[0] = exposure;      // exposure
-        out[2] = contrast;      // contrast
-        out[3] = temperature;   // temperature
-        out[5] = saturation;    // saturation
-        out[7] = highlights;    // highlights
-        out[8] = shadows;       // shadows
+        double cr = -1, cg = 0, cb = 0, damp = 1;
+        if (castW > 0) {
+            cr = castR / castW; cg = castG / castW; cb = castB / castW;
+        } else if (tr != 0 && tg != 0 && tb != 0) {
+            cr = mr / (double) tr; cg = mg / (double) tg; cb = mb / (double) tb; damp = 0.5;
+        }
+        if (cr >= 0) {
+            out[3] = soft(dead((cb - cr) / 255 * 150 * damp, 2), 30);           // temperature
+            out[4] = soft(dead((cg - (cr + cb) / 2) / 255 * 95 * damp, 2), 24); // tint
+        }
         return out;
     }
 
-    /** 智能优化：以未调节的底图算目标值并直接设定（不是在当前效果上叠增量——
-     *  叠增量会让对比度一路冲到上限、曝光/色温来回振荡）。重复点击目标不变，
-     *  与当前值足够接近时直接停手。入参 base 必须是未叠加当前参数的底图合成。
-     *  @return 是否真的改了参数 */
+    private static double soft(double v, double lim) { return lim * Math.tanh(v / lim); }
+    private static double dead(double v, double d) { return Math.abs(v) <= d ? 0 : v - Math.signum(v) * d; }
+
+    /** 智能优化：以未调节的底图算目标值并直接设定（不是在当前效果上叠增量）。
+     *  重复点击目标不变，与当前值足够接近时直接停手。入参 base 必须是
+     *  未叠加当前参数的底图合成。@return 是否真的改了参数 */
     public static boolean applySmartOptimize(AdjustParams p, BufferedImage base) {
         double[] d = smartOptimize(base);
-        double[][] pairs = {{p.exposure, d[0]}, {p.contrast, d[2]}, {p.temperature, d[3]},
-                {p.saturation, d[5]}, {p.highlights, d[7]}, {p.shadows, d[8]}};
-        boolean close = Math.abs(pairs[0][0] - pairs[0][1]) < 0.03;
-        for (int i = 1; i < pairs.length; i++) close &= Math.abs(pairs[i][0] - pairs[i][1]) < 1.5;
+        double[] cur = {p.exposure, p.brightness, p.contrast, p.temperature, p.tint,
+                p.saturation, p.vibrance, p.highlights, p.shadows, p.whites, p.blacks, p.clarity};
+        boolean close = Math.abs(cur[0] - d[0]) < 0.03;
+        for (int i = 2; i < cur.length; i++) close &= Math.abs(cur[i] - d[i]) < 1.5;
         if (close) return false;
-        p.exposure = d[0]; p.contrast = d[2]; p.temperature = d[3];
-        p.saturation = d[5]; p.highlights = d[7]; p.shadows = d[8];
+        p.exposure = d[0]; p.contrast = d[2]; p.temperature = d[3]; p.tint = d[4];
+        p.saturation = d[5]; p.vibrance = d[6]; p.highlights = d[7]; p.shadows = d[8];
+        p.whites = d[9]; p.blacks = d[10]; p.clarity = d[11];
         p.clampAll();
         return true;
     }
@@ -437,7 +479,6 @@ public final class AdvAdjust {
         return 1;
     }
 
-    private static double cap(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
     // ---------- 与网页版 adj 状态 JSON 互转（工程文件/配方用；段键在场即启用，与 adjust.js 同构） ----------
     public static java.util.Map<String, Object> toMap(State s) {
