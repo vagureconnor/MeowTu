@@ -15,7 +15,7 @@
   --accent:#4da3ff;
   --accent-dim:rgba(77,163,255,.16);
   --on-accent:#ffffff;
-  --danger:#ff7b72;
+  --danger:#1e4c91;
   --warn:#e8c268;
   --scrim:rgba(12,12,12,.6);
   --float:rgba(30,30,30,.94);
@@ -648,14 +648,14 @@ input,select,textarea{font-size:16px}
 }
 
 /* ===== 赴光后期风（2026-12-17）：纸面编辑部 =====
-   米白纸底 + 墨字 + 发丝线 + 朱红唯一强调；画布区保留深中性底衬照片 */
+   米白纸底 + 墨字 + 发丝线 + 深蓝唯一强调；画布区保留深中性底衬照片 */
 :root{
   color-scheme:light;
   --bg:#f9f9f7; --bg-stage:#262622; --panel:#ffffff; --panel-2:#ffffff;
   --panel-3:#f3f3f0; --field:#f9f9f7; --inset:#f6f6f4; --line:#d8d8d3;
   --text:#191917; --text-soft:#353532; --muted:#686863;
-  --accent:#cf2921; --accent-dim:#fff4f2; --on-accent:#ffffff;
-  --danger:#cf2921; --warn:#9a6a12;
+  --accent:#2456a6; --accent-dim:#eef3fb; --on-accent:#ffffff;
+  --danger:#1e4c91; --warn:#9a6a12;
   --scrim:rgba(25,25,23,.42); --float:rgba(255,255,255,.96);
   --radius:3px; --topbar-h:52px; --statusbar-h:28px;
   --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",SimSun,serif;
@@ -663,7 +663,7 @@ input,select,textarea{font-size:16px}
 }
 body{font-family:var(--serif);font-size:14px;background:var(--bg);color:var(--text);
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
-::selection{background:#e9c8c3;color:#181818}
+::selection{background:#c9d9f0;color:#181818}
 button,a{transition:color .2s,background .2s,border-color .2s}
 button:active:not(:disabled){transform:translateY(1px)}
 .tab-pages,.tabs{scrollbar-width:thin;scrollbar-color:#b3b3ac transparent}
@@ -679,9 +679,9 @@ button:active:not(:disabled){transform:translateY(1px)}
 .tbtn:hover{color:var(--accent);background:#16161606}
 .tbtn:active{background:#1616160d}
 .tbtn.primary{background:#fff;border:1px solid var(--line);color:var(--text);font-weight:600;padding:0 14px}
-.tbtn.primary:hover{border-color:var(--accent);color:var(--accent);background:#fff4f2}
-.tbtn.primary:active{background:#fff3f1}
-.tbtn.active{background:#fff4f2;border-color:transparent;color:var(--accent)}
+.tbtn.primary:hover{border-color:var(--accent);color:var(--accent);background:#eef3fb}
+.tbtn.primary:active{background:#e4edf9}
+.tbtn.active{background:#eef3fb;border-color:transparent;color:var(--accent)}
 
 /* 工具栏 */
 #toolrail{flex-basis:60px;background:var(--bg);border-right:1px solid var(--line);padding:10px 4px;gap:2px}
@@ -713,7 +713,7 @@ button:active:not(:disabled){transform:translateY(1px)}
 .tab{flex:1 1 0;min-width:0;min-height:44px;padding:10px 1px;font-size:13px;color:var(--muted);
   border-bottom:2px solid transparent;letter-spacing:.02em;white-space:nowrap}
 .tab:hover{color:var(--accent)}
-.tab.active{color:var(--accent);border-bottom-color:var(--accent);background:#fff4f2;font-weight:600}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);background:#eef3fb;font-weight:600}
 .page{padding:14px 20px 18px}
 .group-title{font-size:13px;font-weight:600;color:var(--text);letter-spacing:.1em;
   margin:16px -20px 10px;padding:14px 20px 0;border-top:1px solid var(--line)}
@@ -722,8 +722,8 @@ button:active:not(:disabled){transform:translateY(1px)}
 .desc{font-size:13px;line-height:1.7;color:var(--text-soft)}
 .block-btn{min-height:40px;margin-top:10px;background:#fff;border:1px solid var(--line);
   border-radius:3px;font-size:13.5px;color:var(--text-soft)}
-.block-btn:hover{color:var(--accent);border-color:#c9c9c3;background:#fff4f2}
-.block-btn:active{background:#fff3f1}
+.block-btn:hover{color:var(--accent);border-color:#c9c9c3;background:#eef3fb}
+.block-btn:active{background:#e4edf9}
 .block-btn.primary{background:#fff;border-color:var(--line);color:var(--text);font-weight:600}
 .block-btn.primary:hover{border-color:var(--accent);color:var(--accent)}
 .check-row{font-size:13.5px;color:var(--text-soft)}
@@ -759,13 +759,13 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 .curve-head label{font-size:13px;color:var(--muted)}
 #curveCanvas,#histCanvas{background:#f6f6f4;border:1px solid var(--line);border-radius:3px}
 
-/* 滤镜：发丝线格子，选中朱红 */
+/* 滤镜：发丝线格子，选中深蓝 */
 .filter-grid{gap:7px}
 .filter-btn{min-height:42px;background:#fff;border:1px solid var(--line);border-radius:3px;
   font-size:13px;color:var(--text-soft);padding:7px 3px}
 .filter-btn:hover{color:var(--accent);border-color:#c9c9c3}
-.filter-btn:active{background:#fff4f2;border-color:var(--accent)}
-.filter-btn.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+.filter-btn:active{background:#eef3fb;border-color:var(--accent)}
+.filter-btn.active{background:#eef3fb;border-color:var(--accent);color:var(--accent);font-weight:600}
 .lut-cell{padding:4px;border:1px solid transparent;border-radius:3px}
 .lut-cell canvas{border-radius:2px;background:var(--inset)}
 .lut-cell span{font-size:12.5px;color:var(--text-soft)}
@@ -773,7 +773,7 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
   font-size:13.5px;color:var(--text-soft)}
 .cell-btn svg{width:18px;height:18px;stroke-width:1.55}
 .cell-btn:hover{color:var(--accent);border-color:#c9c9c3}
-.cell-btn.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+.cell-btn.active{background:#eef3fb;border-color:var(--accent);color:var(--accent);font-weight:600}
 #nlInput{border:1px solid var(--line);border-radius:3px;background:var(--field);color:var(--text);
   font-family:var(--serif);padding:10px 11px}
 #nlInput:focus{outline:none;border-color:#9b9b98}
@@ -785,7 +785,7 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 .text-item{font-size:13.5px}
 .text-item button{color:var(--muted)} .text-item button:hover{color:var(--accent)}
 .layer-item{min-height:50px}
-.layer-item.active{border-color:var(--accent);background:#fff4f2}
+.layer-item.active{border-color:var(--accent);background:#eef3fb}
 .layer-eye{color:var(--text-soft);border-radius:3px}
 .layer-eye svg{stroke-width:1.55;width:19px;height:19px}
 .layer-thumb{border-radius:2px;background:repeating-conic-gradient(#e3e3de 0% 25%,#f2f2ee 0% 50%) 0 0/11px 11px}
@@ -796,7 +796,7 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 .layer-tag{color:var(--accent);border:1px solid var(--accent);border-radius:2px}
 .history-row{font-size:13px;color:var(--text-soft);min-height:34px}
 .history-row:hover{color:var(--accent)}
-.history-row.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+.history-row.active{background:#eef3fb;border-color:var(--accent);color:var(--accent);font-weight:600}
 
 /* 导出/状态栏 */
 #exportBox{border-top:1px solid var(--line);background:#fff;padding:10px 16px;gap:8px}
@@ -813,7 +813,7 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 .mini-btn{background:#fff;border:1px solid var(--line);border-radius:3px;min-height:36px;font-size:13px;color:var(--text-soft)}
 .mini-btn:hover{color:var(--accent);border-color:#c9c9c3}
 .mini-btn.ok{background:#fff;border-color:var(--line);color:var(--text);font-weight:600}
-.mini-btn.ok:hover{border-color:var(--accent);color:var(--accent);background:#fff4f2}
+.mini-btn.ok:hover{border-color:var(--accent);color:var(--accent);background:#eef3fb}
 #sampleMenu{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 12px 36px rgba(25,25,23,.18)}
 .sample-item{border-radius:3px;font-size:13.5px;color:var(--text-soft)}
 .sample-item:hover,.sample-item:active{background:#16161606;color:var(--accent)}
