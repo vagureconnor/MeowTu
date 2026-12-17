@@ -646,3 +646,242 @@ input,select,textarea{font-size:16px}
   #panel{flex:0 0 47dvh;min-height:0}
   #canvasWrap{max-height:100%}
 }
+
+/* ===== 赴光后期风（2026-12-17）：纸面编辑部 =====
+   米白纸底 + 墨字 + 发丝线 + 朱红唯一强调；画布区保留深中性底衬照片 */
+:root{
+  color-scheme:light;
+  --bg:#f9f9f7; --bg-stage:#262622; --panel:#ffffff; --panel-2:#ffffff;
+  --panel-3:#f3f3f0; --field:#f9f9f7; --inset:#f6f6f4; --line:#d8d8d3;
+  --text:#191917; --text-soft:#353532; --muted:#686863;
+  --accent:#cf2921; --accent-dim:#fff4f2; --on-accent:#ffffff;
+  --danger:#cf2921; --warn:#9a6a12;
+  --scrim:rgba(25,25,23,.42); --float:rgba(255,255,255,.96);
+  --radius:3px; --topbar-h:52px; --statusbar-h:28px;
+  --serif:"Songti SC","STSong","Noto Serif CJK SC","Source Han Serif SC",SimSun,serif;
+  --mono:"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+}
+body{font-family:var(--serif);font-size:14px;background:var(--bg);color:var(--text);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+::selection{background:#e9c8c3;color:#181818}
+button,a{transition:color .2s,background .2s,border-color .2s}
+button:active:not(:disabled){transform:translateY(1px)}
+.tab-pages,.tabs{scrollbar-width:thin;scrollbar-color:#b3b3ac transparent}
+
+/* 顶栏：纸面 + 发丝线，纯文字按钮 */
+#topbar{background:var(--bg);border-bottom:1px solid var(--line);gap:10px}
+.brand img{width:30px;height:30px;border-radius:3px}
+.brand-name{font-size:16px;font-weight:600;letter-spacing:.06em}
+.brand-name em{color:var(--muted);font-size:12.5px;letter-spacing:.04em}
+.tbtn{background:none;border:1px solid transparent;border-radius:3px;min-height:38px;
+  padding:0 10px;font-size:13.5px;color:var(--text-soft)}
+.tbtn svg{width:18px;height:18px;stroke-width:1.55}
+.tbtn:hover{color:var(--accent);background:#16161606}
+.tbtn:active{background:#1616160d}
+.tbtn.primary{background:#fff;border:1px solid var(--line);color:var(--text);font-weight:600;padding:0 14px}
+.tbtn.primary:hover{border-color:var(--accent);color:var(--accent);background:#fff4f2}
+.tbtn.primary:active{background:#fff3f1}
+.tbtn.active{background:#fff4f2;border-color:transparent;color:var(--accent)}
+
+/* 工具栏 */
+#toolrail{flex-basis:60px;background:var(--bg);border-right:1px solid var(--line);padding:10px 4px;gap:2px}
+.tool{border-radius:3px;color:var(--muted);font-size:12px;padding:9px 2px;letter-spacing:.08em}
+.tool svg{width:20px;height:20px;stroke-width:1.55}
+.tool:hover{color:var(--accent);background:#16161606}
+.tool.active{background:none;color:var(--accent);box-shadow:inset 2px 0 0 var(--accent)}
+
+/* 画布区：深中性底，照片浮起 */
+#stage{background:var(--bg-stage);padding:20px}
+#editorCanvas{border-radius:2px;box-shadow:0 10px 44px rgba(0,0,0,.5);
+  background:repeating-conic-gradient(#3d3d39 0% 25%,#30302c 0% 50%) 0 0/22px 22px}
+#stage.dragging::after{border:1.5px dashed var(--accent);border-radius:3px}
+#dropzone{border:1px dashed #8a8a84;border-radius:3px;color:#b9b9b2;gap:10px}
+#dropzone svg{width:52px;height:52px;stroke:#9a9a93;stroke-width:1.2}
+#dropzone .dz-title{font-size:18px;color:#f3f3ef;font-weight:600;letter-spacing:.14em}
+#dropzone .dz-sub{font-size:13px;line-height:1.7}
+#selBar{background:var(--float);border:1px solid var(--line);border-radius:3px;box-shadow:0 6px 24px rgba(0,0,0,.28)}
+#selHint{color:var(--muted)} #selInfo{color:var(--text);font-family:var(--mono);font-size:12.5px}
+#btnZoomReset{background:var(--float);border:1px solid var(--line);border-radius:3px;box-shadow:none;color:var(--text-soft)}
+#busy{background:rgba(38,38,34,.55);color:#f3f3ef}
+.spinner{border-color:rgba(255,255,255,.22);border-top-color:#fff;width:34px;height:34px;border-width:3px}
+#compareBar .cb-handle{background:#fff;color:var(--text);width:28px;height:28px;box-shadow:0 1px 6px rgba(19,19,19,.28)}
+#compareBar .cb-line{width:1px;margin-left:0}
+
+/* 面板：纯白 + 发丝线 */
+#panel{flex-basis:344px;background:#fff;border-left:1px solid var(--line)}
+.tabs{border-bottom:1px solid var(--line);overflow-x:hidden}
+.tab{flex:1 1 0;min-width:0;min-height:44px;padding:10px 1px;font-size:13px;color:var(--muted);
+  border-bottom:2px solid transparent;letter-spacing:.02em;white-space:nowrap}
+.tab:hover{color:var(--accent)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);background:#fff4f2;font-weight:600}
+.page{padding:14px 20px 18px}
+.group-title{font-size:13px;font-weight:600;color:var(--text);letter-spacing:.1em;
+  margin:16px -20px 10px;padding:14px 20px 0;border-top:1px solid var(--line)}
+.page>.group-title:first-child{margin-top:0;padding-top:0;border-top:none}
+.hint{font-size:12px;color:var(--muted);line-height:1.65}
+.desc{font-size:13px;line-height:1.7;color:var(--text-soft)}
+.block-btn{min-height:40px;margin-top:10px;background:#fff;border:1px solid var(--line);
+  border-radius:3px;font-size:13.5px;color:var(--text-soft)}
+.block-btn:hover{color:var(--accent);border-color:#c9c9c3;background:#fff4f2}
+.block-btn:active{background:#fff3f1}
+.block-btn.primary{background:#fff;border-color:var(--line);color:var(--text);font-weight:600}
+.block-btn.primary:hover{border-color:var(--accent);color:var(--accent)}
+.check-row{font-size:13.5px;color:var(--text-soft)}
+.check-row input{accent-color:var(--accent);width:16px;height:16px}
+.field{font-size:13px;color:var(--muted)}
+.field input,.size-row input{background:var(--field);border:1px solid var(--line);border-radius:3px;
+  color:var(--text);min-height:40px}
+.field input:focus,.size-row input:focus{outline:none;border-color:#9b9b98;color:var(--accent)}
+select{background:var(--field);border:1px solid var(--line);border-radius:3px;color:var(--text);
+  min-height:36px;font-family:var(--serif);font-size:14px}
+.adj-group{border-top:1px solid var(--line);padding:4px 0}
+.adj-head{min-height:42px}
+.adj-head .adj-name{font-weight:600;font-size:13px;letter-spacing:.06em}
+.adj-head .adj-arrow{color:var(--muted)}
+.adj-extra{font-size:13px;color:var(--text-soft)}
+
+/* 滑杆：赴光式细轨道小拇指，数值 mono */
+.slider-row{margin-bottom:7px}
+.slider-row label{font-size:13px;color:#353532}
+.slider-row .sr-val{font-family:var(--mono);font-size:12px;color:var(--muted);min-width:38px}
+.slider-row input[type="range"]{height:24px;cursor:ew-resize}
+.slider-row input[type="range"]::-webkit-slider-runnable-track{height:3px;border-radius:0;
+  background:linear-gradient(90deg,#565654,#dddeda)}
+.slider-row input[type="range"]::-webkit-slider-thumb{width:13px;height:13px;background:#fff;
+  border:1.5px solid #292927;margin-top:-5px;box-shadow:0 1px 2px rgba(22,22,22,.16)}
+.slider-row input[type="range"]::-moz-range-track{height:3px;border-radius:0;
+  background:linear-gradient(90deg,#565654,#dddeda)}
+.slider-row input[type="range"]::-moz-range-thumb{width:11px;height:11px;background:#fff;
+  border:1.5px solid #292927;box-shadow:0 1px 2px rgba(22,22,22,.16)}
+#qualityRow input[type="range"],#expQualityRow input[type="range"]{accent-color:#565654}
+
+/* 曲线/直方图 */
+.curve-head label{font-size:13px;color:var(--muted)}
+#curveCanvas,#histCanvas{background:#f6f6f4;border:1px solid var(--line);border-radius:3px}
+
+/* 滤镜：发丝线格子，选中朱红 */
+.filter-grid{gap:7px}
+.filter-btn{min-height:42px;background:#fff;border:1px solid var(--line);border-radius:3px;
+  font-size:13px;color:var(--text-soft);padding:7px 3px}
+.filter-btn:hover{color:var(--accent);border-color:#c9c9c3}
+.filter-btn:active{background:#fff4f2;border-color:var(--accent)}
+.filter-btn.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+.lut-cell{padding:4px;border:1px solid transparent;border-radius:3px}
+.lut-cell canvas{border-radius:2px;background:var(--inset)}
+.lut-cell span{font-size:12.5px;color:var(--text-soft)}
+.cell-btn{min-height:42px;background:#fff;border:1px solid var(--line);border-radius:3px;
+  font-size:13.5px;color:var(--text-soft)}
+.cell-btn svg{width:18px;height:18px;stroke-width:1.55}
+.cell-btn:hover{color:var(--accent);border-color:#c9c9c3}
+.cell-btn.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+#nlInput{border:1px solid var(--line);border-radius:3px;background:var(--field);color:var(--text);
+  font-family:var(--serif);padding:10px 11px}
+#nlInput:focus{outline:none;border-color:#9b9b98}
+.nl-read{font-size:13px;color:var(--text-soft)}
+.bg-swatch{border-radius:2px;border:1px solid var(--line)}
+
+/* 列表项：去色块，发丝线 */
+.text-item,.layer-item,.history-row{background:#fff;border:1px solid var(--line);border-radius:3px}
+.text-item{font-size:13.5px}
+.text-item button{color:var(--muted)} .text-item button:hover{color:var(--accent)}
+.layer-item{min-height:50px}
+.layer-item.active{border-color:var(--accent);background:#fff4f2}
+.layer-eye{color:var(--text-soft);border-radius:3px}
+.layer-eye svg{stroke-width:1.55;width:19px;height:19px}
+.layer-thumb{border-radius:2px;background:repeating-conic-gradient(#e3e3de 0% 25%,#f2f2ee 0% 50%) 0 0/11px 11px}
+.layer-name{font-size:13.5px}
+.layer-name-input{background:var(--field);border:1px solid #9b9b98;border-radius:3px;color:var(--text)}
+.layer-mask-thumb{border-radius:2px;background:#1a1a18;border:1px solid var(--line)}
+.layer-mask-thumb.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.layer-tag{color:var(--accent);border:1px solid var(--accent);border-radius:2px}
+.history-row{font-size:13px;color:var(--text-soft);min-height:34px}
+.history-row:hover{color:var(--accent)}
+.history-row.active{background:#fff4f2;border-color:var(--accent);color:var(--accent);font-weight:600}
+
+/* 导出/状态栏 */
+#exportBox{border-top:1px solid var(--line);background:#fff;padding:10px 16px;gap:8px}
+#exportBox label{font-size:12.5px;color:var(--muted)}
+#qualityVal,#expQualityVal{font-family:var(--mono);font-size:12px}
+.quick-est{font-size:11.5px;color:var(--muted);font-family:var(--mono)}
+#statusbar{background:var(--bg);border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);
+  font-family:var(--mono)}
+
+/* 对话框/菜单 */
+.cf-card{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 12px 40px rgba(25,25,23,.18)}
+.cf-title{font-size:15px;font-weight:600;letter-spacing:.04em}
+.cf-text{font-size:13px;color:var(--muted);line-height:1.65}
+.mini-btn{background:#fff;border:1px solid var(--line);border-radius:3px;min-height:36px;font-size:13px;color:var(--text-soft)}
+.mini-btn:hover{color:var(--accent);border-color:#c9c9c3}
+.mini-btn.ok{background:#fff;border-color:var(--line);color:var(--text);font-weight:600}
+.mini-btn.ok:hover{border-color:var(--accent);color:var(--accent);background:#fff4f2}
+#sampleMenu{background:#fff;border:1px solid var(--line);border-radius:4px;box-shadow:0 12px 36px rgba(25,25,23,.18)}
+.sample-item{border-radius:3px;font-size:13.5px;color:var(--text-soft)}
+.sample-item:hover,.sample-item:active{background:#16161606;color:var(--accent)}
+.sample-item canvas,.sample-thumb{border-radius:2px;background:var(--inset)}
+
+/* 手机：纸面抽屉，滑杆一屏多看几根，触摸>=44 */
+@media (max-width:760px){
+  #topbar{background:var(--bg)}
+  .tbtn{min-height:44px;border-radius:3px;font-size:13.5px;padding:0 8px}
+  #toolrail{background:var(--bg);border-bottom:1px solid var(--line);padding:4px 6px}
+  .tool{min-height:46px;border-radius:3px;font-size:12px}
+  .tool.active{box-shadow:inset 0 -2px 0 var(--accent)}
+  #stage{padding:10px}
+  #panel{border-top:1px solid var(--line);border-radius:0;box-shadow:0 -6px 24px rgba(25,25,23,.14);background:#fff}
+  #panelToggle{background:#fff;color:var(--muted);border-radius:0;font-size:12.5px;letter-spacing:.1em}
+  .pt-grip{background:#c9c9c3}
+  .tabs{padding:0 2px;overflow-x:auto}
+  .tab{min-width:52px;min-height:46px;font-size:14px;padding:8px 3px}
+  .page{padding:12px 18px 16px}
+  .group-title{margin-inline:-18px;padding-inline:18px}
+  .slider-row{margin-bottom:4px}
+  .slider-row label{font-size:13.5px}
+  .slider-row input[type="range"]{height:36px}
+  .slider-row input[type="range"]::-webkit-slider-thumb{width:17px;height:17px;margin-top:-7px}
+  .slider-row input[type="range"]::-moz-range-thumb{width:15px;height:15px}
+  .filter-grid{grid-template-columns:repeat(4,1fr);gap:7px}
+  .filter-btn{min-height:46px;font-size:12.5px}
+  .cell-btn,.block-btn{min-height:46px}
+  #exportBox{padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
+  #btnExport{min-height:46px}
+  .cf-card{border-radius:4px 4px 0 0}
+  .cf-btns .mini-btn{min-height:46px}
+  #dropzone .dz-title{font-size:16px}
+}
+@media (pointer:coarse){
+  .slider-row input[type="range"]{height:36px}
+  .slider-row input[type="range"]::-webkit-slider-thumb{width:17px;height:17px;margin-top:-7px}
+  .slider-row input[type="range"]::-moz-range-thumb{width:15px;height:15px}
+  .mini-btn{min-height:44px}
+  select{min-height:44px}
+}
+@media (orientation:landscape) and (max-height:540px){
+  #panel{flex-basis:min(42vw,340px);max-width:340px}
+  .tool.active{box-shadow:inset 2px 0 0 var(--accent)}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;animation-duration:.001ms!important}
+}
+
+/* 迭代：手机密度 + 质量滑杆细化 */
+#qualityRow input[type="range"],#expQualityRow input[type="range"]{
+  -webkit-appearance:none;appearance:none;height:22px;background:transparent;cursor:ew-resize}
+#qualityRow input[type="range"]::-webkit-slider-runnable-track,
+#expQualityRow input[type="range"]::-webkit-slider-runnable-track{height:3px;background:linear-gradient(90deg,#565654,#dddeda)}
+#qualityRow input[type="range"]::-webkit-slider-thumb,
+#expQualityRow input[type="range"]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
+  background:#fff;border:1.5px solid #292927;margin-top:-5px;box-shadow:0 1px 2px rgba(22,22,22,.16)}
+#qualityRow input[type="range"]::-moz-range-track,
+#expQualityRow input[type="range"]::-moz-range-track{height:3px;background:linear-gradient(90deg,#565654,#dddeda)}
+#qualityRow input[type="range"]::-moz-range-thumb,
+#expQualityRow input[type="range"]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#fff;border:1.5px solid #292927}
+@media (max-width:760px){
+  #panelToggle{min-height:36px}
+  .tab{min-height:42px}
+  .page{padding-top:10px}
+  #btnSmart{min-height:42px;margin-bottom:6px}
+  .slider-row{margin-bottom:1px}
+  .slider-row label{font-size:13px}
+  .slider-row input[type="range"]{height:30px}
+  .slider-row input[type="range"]::-webkit-slider-thumb{width:16px;height:16px;margin-top:-6.5px}
+}
