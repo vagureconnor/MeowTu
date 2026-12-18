@@ -927,3 +927,44 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
  #app #panelToggle{min-height:30px}
  #app #sizeInfo{display:none}
 }
+
+/* 手机顶栏：首屏全入口可见，次要入口收进「更多」下拉（2026-12-18） */
+#btnMore{display:none}
+@media (max-width:760px){
+  #topbar{padding:0 6px;gap:2px}
+  .top-actions{overflow:visible;gap:2px;justify-content:flex-start}
+  .top-actions .tbtn{min-height:44px;padding:0 6px;font-size:13px;gap:3px}
+  .top-actions .tbtn svg{width:16px;height:16px}
+  .top-actions .tbtn.icon-only{width:44px;padding:0}
+  #btnCompare{margin-left:0}
+  #btnMore{display:inline-flex;margin-left:auto}
+  /* 次要入口默认收起，点「更多」下拉露出 */
+  #app #btnSampleMenu,#app #proof,#app #btnSave,#app #btnSaveProject{display:none!important}
+  #app .top-actions.more-open #btnSampleMenu,
+  #app .top-actions.more-open #proof,
+  #app .top-actions.more-open #btnSave,
+  #app .top-actions.more-open #btnSaveProject{
+    display:inline-flex!important;position:absolute;top:calc(100% + 6px);right:0;z-index:60;
+    min-width:132px;min-height:48px;padding:0 14px;justify-content:flex-start;
+    background:#fff;border:1px solid var(--line);border-radius:3px;
+    box-shadow:0 10px 28px rgba(25,25,23,.16);font-size:14px}
+  .top-actions.more-open #btnSampleMenu{top:calc(100% + 6px)}
+  .top-actions.more-open #proof{top:calc(100% + 60px)}
+  .top-actions.more-open #btnSave{top:calc(100% + 114px)}
+  .top-actions.more-open #btnSaveProject{top:calc(100% + 168px)}
+  #btnSampleMenu::after{content:'展示样片';margin-left:6px}
+}
+@media (max-width:760px){
+  .top-actions .tbtn{flex:0 0 auto}
+  #btnOpen svg,#btnSample svg,#btnCompare svg,#btnCompareSlider svg{display:none}
+  #btnMore{min-width:44px;justify-content:center}
+}
+@media (max-width:760px){.top-actions .tbtn{min-width:44px;justify-content:center}}
+@media (max-width:760px){#btnCompare span{display:inline}#btnCompare{padding:0 6px;width:auto}}
+@media (max-width:760px){.top-actions{overflow:visible!important}}
+@media (max-width:760px){
+  #app .top-actions.more-open #btnSampleMenu{top:calc(100% + 6px)}
+  #app .top-actions.more-open #proof{top:calc(100% + 60px)}
+  #app .top-actions.more-open #btnSave{top:calc(100% + 114px)}
+  #app .top-actions.more-open #btnSaveProject{top:calc(100% + 168px)}
+}

@@ -1158,11 +1158,12 @@ function describeInstruction() {
   const esc = v => String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   let html = '';
   if (lines.length) html += '<ul>' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>';
+  if (r.negated && r.negated.length) html += '<p class="nl-ex">听懂了：不' + r.negated.map(esc).join('、不') + '，保持不变。</p>';
   if (r.unsupported.length) html += '<p class="nl-bad">这些暂时做不了：' + r.unsupported.map(esc).join('、') + '</p>';
   if (r.unknown.length) html += '<p class="nl-ex">没听懂：「' + r.unknown.map(esc).join('」「') + '」</p>';
   if(r.unsupported.some(v=>/取消|去掉|恢复|还原/.test(v)) && !r.unsupported.some(v=>/水印|去掉背景/.test(v)))
     html+='<p class="nl-ex">区域效果无法单独重置，请使用撤销或历史记录。</p>';
-  if (!lines.length && !r.unsupported.length) {
+  if (!lines.length && !r.unsupported.length && !(r.negated && r.negated.length)) {
     html += '<p class="nl-ex">没太听懂，可以试试：「让天空更蓝」「照片太暗了」「背景虚化，人物亮一点」「来点电影感」。</p>';
   } else if (!lines.length && r.unsupported.length) {
     html += '<p class="nl-ex">这句里能做的暂时都还做不了，换个说法试试。</p>';
@@ -1174,6 +1175,9 @@ $('#btnNLGo').addEventListener('click', async () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (!nlParsed) nlDescribe();
   const r = nlParsed;
+  if (r && !r.ops.length && r.negated && r.negated.length && !r.unsupported.length) {
+    setStatus('听懂了：不' + r.negated.join('、不') + '，已保持不变'); return;
+  }
   if (!r || (!r.ops.length && !r.unsupported.length)) { setStatus('没听懂这句，看看下面的示例换个说法'); return; }
   if (!r.ops.length) { setStatus('这些暂时做不了：' + r.unsupported.join('、')); return; }
   let res;
@@ -1181,6 +1185,7 @@ $('#btnNLGo').addEventListener('click', async () => {
   let msg = '一句话修图完成：执行了 ' + res.done + ' 项';
   if (res.skipped) msg += '；有 ' + res.skipped + ' 组区域调整需要像素图层，已跳过';
   if(res.baked) msg+='；区域效果已写入像素，可撤销';
+  if (r.negated && r.negated.length) msg += '；按你说的没动：不' + r.negated.join('、不');
   if (r.unsupported.length) msg += '；做不了的：' + r.unsupported.join('、');
   afterOp(msg);
 });
@@ -2785,6 +2790,19 @@ async function saveProject() {
   }
 }
 $('#btnSaveProject').addEventListener('click', saveProject);
+/* 手机顶栏「更多」：次要入口收进下拉，首屏不横滑 */
+const btnMore = $('#btnMore');
+if (btnMore) {
+  const actions = btnMore.closest('.top-actions');
+  const closeMore = () => { actions.classList.remove('more-open'); btnMore.setAttribute('aria-expanded', 'false'); };
+  btnMore.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = actions.classList.toggle('more-open');
+    btnMore.setAttribute('aria-expanded', String(open));
+  });
+  actions.addEventListener('click', e => { if (e.target.closest('.tbtn') && e.target.closest('.tbtn') !== btnMore) closeMore(); });
+  document.addEventListener('click', e => { if (!actions.contains(e.target)) closeMore(); });
+}
 
 /* ---------------- 修图配方（.meowtu-recipe：只存层状态不存像素） ---------------- */
 function downloadBlob(blob, name) {

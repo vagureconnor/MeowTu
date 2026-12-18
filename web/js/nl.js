@@ -60,7 +60,17 @@ const ATTR_REGION = { skyBlue: 'sky', hueGreen: 'greenery', skinWhiten: 'portrai
 function parseClause(rawClause, result) {
   let clause = rawClause.replace(/＋/g,'+').replace(/[－−]/g,'-');
   if (/不要|别|不想|无需|不用|不太|不需要|不提亮|不虚化/.test(clause)) {
-    result.unknown.push(rawClause); return;
+    // 否定句：听懂了但按要求不调整，单独记录供回话（不产生 ops，像素不动）
+    const OP_LABEL = { brightness:'调亮度', contrast:'调对比度', saturation:'调饱和度', vibrance:'调自然饱和',
+      temperature:'调色温', tint:'调色调', highlights:'调高光', shadows:'调阴影', sharpen:'锐化',
+      clarity:'调清晰度', blur:'虚化', soften:'柔焦', dehaze:'去雾', skinWhiten:'美白', skinSmooth:'磨皮',
+      skyBlue:'让天空更蓝', hueGreen:'让绿色更绿', denoise:'降噪', grain:'加颗粒', vignette:'加暗角', bw:'转黑白' };
+    const DIR_LABEL = { 'brightness:1':'调亮', 'brightness:-1':'变暗', 'saturation:1':'更鲜艳', 'saturation:-1':'降低饱和',
+      'temperature:1':'调暖', 'temperature:-1':'调冷', 'contrast:1':'加强对比', 'contrast:-1':'减弱对比' };
+    const labels = [...new Set(findAttrs(clause).map(g => DIR_LABEL[g.op + ':' + g.dir] || OP_LABEL[g.op]).filter(Boolean))];
+    for (const [name, op] of PARAM_ENTRIES) if (clause.includes(name) && OP_LABEL[op] && !labels.includes(OP_LABEL[op])) labels.push(OP_LABEL[op]);
+    result.negated.push(labels.length ? labels.join('、') : rawClause.replace(/^(不要|别|不想|无需|不用|不需要)/, ''));
+    return;
   }
   if (/水印|去掉背景|去背景|黑白.*上色/.test(clause) || LEX.unsupported.some(u => clause.includes(u))) {
     result.unsupported.push(rawClause); return;
@@ -141,7 +151,7 @@ function parseClause(rawClause, result) {
 }
 
 function parseInstruction(text) {
-  const result = { ops: [], unsupported: [], unknown: [] };
+  const result = { ops: [], unsupported: [], unknown: [], negated: [] };
   const clauses = String(text).split(/[，,、；;。]|还有|并且|然后|而且/).map(s => s.trim()).filter(Boolean);
   for (const c of clauses) parseClause(c, result);
   // 合并同区域同操作（叠加并钳制），避免重复计数

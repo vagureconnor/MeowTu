@@ -53,7 +53,10 @@
  for(let i=0;i<900;i++){pic.data[i*4]=i%30>10?230:10;pic.data[i*4+3]=100}
  const cut=await cutAsync(pic,{x:5,y:5,w:20,h:20,width:20,height:20});
  assert(cut.data.every((v,i)=>i%4!==3||v<=100),'cut');
+ // 手机端保存工程收进「更多」下拉：先点开再断言可见，点完收起
+ if($('#btnMore')&&getComputedStyle($('#btnMore')).display!=='none')$('#btnMore').click();
  for(const id of ['btnSaveProject','btnCompareSlider','btnExportDlg','statusbar'])assert($('#'+id).getBoundingClientRect().width>0,id);
+ if($('#btnMore')&&getComputedStyle($('#btnMore')).display!=='none')$('#btnMore').click();
  assert(document.querySelectorAll('[role=tab]').length===10,'tabs');
  $('#btnExportDlg').click(); await Promise.resolve();
  assert($('#exportDlg').contains(document.activeElement),'focus');
