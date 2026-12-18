@@ -84,7 +84,7 @@
     const step = stepLen(o.size || 20, o.spacing == null ? 0.1 : o.spacing);
     const sel = o.sel || null;
     let data = null, W = 0, H = 0;
-    let last = null;
+    let last = null, remaining = step;
     const dirty = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     const markDirty = (x0, y0, x1, y1) => {
       if (x0 < dirty.x0) dirty.x0 = x0; if (y0 < dirty.y0) dirty.y0 = y0;
@@ -97,8 +97,11 @@
     let cov = null, orig = null, bx = 0, by = 0, bw = 0, bh = 0;
     function growCov(x0, y0, x1, y1) {
       if (cov && x0 >= bx && y0 >= by && x1 <= bx + bw && y1 <= by + bh) return;
+      x0=Math.max(0,Math.floor(x0/128)*128); y0=Math.max(0,Math.floor(y0/128)*128);
+      x1=Math.min(W,Math.ceil(x1/128)*128); y1=Math.min(H,Math.ceil(y1/128)*128);
       const nx = cov ? Math.min(bx, x0) : x0, ny = cov ? Math.min(by, y0) : y0;
       const nw = (cov ? Math.max(bx + bw, x1) : x1) - nx, nh = (cov ? Math.max(by + bh, y1) : y1) - ny;
+      if(o.readRegion) o.readRegion(nx,ny,nw,nh);
       const nc = new Float32Array(nw * nh), no = new Uint8ClampedArray(nw * nh * 4);
       // 新区域的快照取自当前 data（尚未被本笔写过，仍是笔前像素）
       for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
@@ -167,6 +170,7 @@
     };
     function smudgeDab(cxF, cyF) {
       const cx = Math.floor(cxF), cy = Math.floor(cyF);
+      if(o.readRegion) o.readRegion(cx-SR,cy-SR,SIDE,SIDE);
       if (!carry) { // 首 dab：从笔下像素拾色（钳制到画布内）
         carry = new Float32Array(SIDE * SIDE * 4);
         const one = [0, 0, 0, 0];
@@ -212,11 +216,14 @@
     return {
       dirty,
       attach(img) { data = img.data; W = img.width; H = img.height; },
-      start(x, y) { last = [x, y]; dab(x, y); },
+      start(x, y) { remaining=step; last = [x, y]; dab(x, y); },
       move(x, y) {
         if (!last) { this.start(x, y); return; }
         const from = last;
-        walkDabs([from, [x, y]], step, (dx, dy) => dab(dx, dy));
+        const dx=x-from[0],dy=y-from[1],len=Math.hypot(dx,dy);
+        if(!len) return;
+        for(;remaining<=len;remaining+=step) dab(from[0]+dx*remaining/len,from[1]+dy*remaining/len);
+        remaining-=len;
         last = [x, y];
       },
       clearDirty() { dirty.x0 = dirty.y0 = Infinity; dirty.x1 = dirty.y1 = -Infinity; },

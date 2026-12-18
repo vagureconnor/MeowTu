@@ -14,6 +14,7 @@
   function rect(w, h, x0, y0, x1, y1) {
     const m = new Uint8Array(w * h);
     x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(w, x1 | 0); y1 = Math.min(h, y1 | 0);
+    if(x0>=x1 || y0>=y1) return m;
     for (let y = y0; y < y1; y++) m.fill(255, y * w + x0, y * w + x1);
     return m;
   }
@@ -135,7 +136,7 @@
         if ((dx || dy) && nx >= 0 && ny >= 0 && nx < w && ny < h && marks[ny * w + nx]) { touch = true; break; }
       }
       if (!touch) continue;
-      const k = clamp01(1 - Math.max(0, rgbDiff(i) - tol) / FRINGE_LEVELS) * (Math.min(data[i * 4 + 3], ta) / 255);
+      const k = clamp01(1 - Math.max(0, Math.max(rgbDiff(i),Math.abs(data[i*4+3]-ta)) - tol) / FRINGE_LEVELS) * (Math.min(data[i * 4 + 3], ta) / 255);
       out[i] = Math.round(k * 255);
     }
     return out;
@@ -144,8 +145,26 @@
   /* ---------- 羽化：高斯 σ=半径，核截断 ⌈3σ⌉ 归一化、画布外为零（selection_blur.rs 的直接定义） ---------- */
   function feather(mask, w, h, radius) {
     const sigma = Math.max(0, radius || 0);
-    const src = new Float32Array(w * h);
-    for (let i = 0; i < w * h; i++) src[i] = mask[i] / 255;
+    if(sigma>=8){
+      // 三次滑动盒滤波近似大半径高斯，画布外补零。
+      const r=Math.round((Math.sqrt(4*sigma*sigma+1)-1)/2), span=2*r+1;
+      const a=Float32Array.from(mask), b=new Float32Array(mask.length);
+      function pass(src,dst,n,lines,stride,offset){
+        for(let j=0;j<lines;j++){
+          const base=j*offset;
+          let sum=0;
+          for(let k=0;k<=r && k<n;k++) sum+=src[base+k*stride];
+          for(let i=0;i<n;i++){
+            dst[base+i*stride]=sum/span;
+            if(i>=r) sum-=src[base+(i-r)*stride];
+            if(i+r+1<n) sum+=src[base+(i+r+1)*stride];
+          }
+        }
+      }
+      for(let i=0;i<3;i++){pass(a,b,w,h,1,w);pass(b,a,h,w,w,1);}
+      return Uint8Array.from(a,Math.round);
+    }
+    const src=mask;
     if (sigma < 0.1 || !mask.length) return mask.slice();
     const r = Math.ceil(sigma * 3), taps = [];
     let sum = 0;
@@ -154,7 +173,7 @@
     const tmp = new Float32Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       let a = 0;
-      for (let j = -r; j <= r; j++) { const xx = x + j; if (xx >= 0 && xx < w) a += src[y * w + xx] * taps[j + r]; }
+      for (let j = -r; j <= r; j++) { const xx = x + j; if (xx >= 0 && xx < w) a += src[y * w + xx] / 255 * taps[j + r]; }
       tmp[y * w + x] = a;
     }
     const out = new Uint8Array(w * h);
@@ -185,7 +204,7 @@
     return d;
   }
   function edt(seeds, w, h) { // seeds: Uint8 0/1 → Float64Array 欧氏距离（无种子 = 1e10）
-    const INF = 1e10, g = new Float64Array(w * h), out = new Float64Array(w * h);
+    const INF = 1e10, g = new Float64Array(w * h), out = g;
     const col = new Float64Array(h);
     for (let x = 0; x < w; x++) {
       for (let y = 0; y < h; y++) col[y] = seeds[y * w + x] ? 0 : INF;

@@ -79,7 +79,7 @@ public class MainFrame extends JFrame {
         redoBtn.addActionListener(e -> redo());
         showBtn.addActionListener(e -> showComparison());
         buildLayout();
-        setContentPane(new StudioHome(this::openFile, this::openProject, this::makeSampleImage));
+        setContentPane(new StudioHome(this::openFile, this::openProject, this::makeSampleImage, this::makeLandscape));
         canvas.setListener(new CanvasPanel.Listener() {
             @Override public void onInteractionEnd() { checkpoint("移动文字"); updateInfo(); }
             @Override public void onZoomChanged() { updateInfo(); }
@@ -118,7 +118,8 @@ public class MainFrame extends JFrame {
         file.add(item("打开…", "ctrl O", e -> openFile()));
         file.add(item("保存", "ctrl S", e -> saveFile()));
         file.add(item("导出…", null, e -> exportFile()));
-        file.add(item("体验示例图", null, e -> makeSampleImage()));
+        file.add(item("示例 · 橘猫", null, e -> makeSampleImage()));
+        file.add(item("示例 · 暮色湖畔", null, e -> makeLandscape()));
         file.addSeparator();
         file.add(item("打开工程…（.meowtu）", null, e -> openProject()));
         file.add(item("保存工程…（.meowtu）", null, e -> saveProject()));
@@ -176,7 +177,7 @@ public class MainFrame extends JFrame {
             bottom.add(statusBarPanel, BorderLayout.SOUTH);
             rootPanel.add(bottom, BorderLayout.SOUTH);
         } else {
-            tabs.setPreferredSize(new Dimension(350, 0));
+            tabs.setPreferredSize(new Dimension(392, 0));
             rootPanel.add(commandBar, BorderLayout.NORTH);
             rootPanel.add(toolbarPanel, BorderLayout.WEST);
             rootPanel.add(canvas, BorderLayout.CENTER);
@@ -804,16 +805,23 @@ public class MainFrame extends JFrame {
 
     /** 示例图：真实摄影橘猫（内嵌，来源 Pexels），预设青橙调色。 */
     private void makeSampleImage() {
-        BufferedImage img = StudioHome.samplePhoto();
+        loadSample(StudioHome.samplePhoto(), "橘猫.jpg", "tealOrange", "橘猫（" + SamplePhoto.CREDIT + "）· 青橙");
+    }
+
+    private void makeLandscape() {
+        loadSample(StudioHome.landscape(), "暮色湖畔.png", "blackGold", "暮色湖畔 · 黑金");
+    }
+
+    private void loadSample(BufferedImage img, String name, String preset, String title) {
         editor.setFreshImage(img);
         originalImage = img;
         canvas.clearCrop();
         canvas.clearCutout();
         canvas.clearPerspective();
         canvas.clearSelection();
-        fileName = "橘猫.jpg";
-        editor.setLut(new Lut.State("tealOrange", 100));
+        fileName = name;
+        editor.setLut(new Lut.State(preset, 100));
         afterStateChange(true);
-        setStatus("橘猫（" + SamplePhoto.CREDIT + "）· 已应用青橙调色，按 F8 对比，Ctrl + Z 还原");
+        setStatus(title + "    ·    F8 对比    /    Ctrl + Z 还原");
     }
 }

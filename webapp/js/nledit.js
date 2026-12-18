@@ -75,13 +75,13 @@ P.count++; continue;
 }
 const regional =!!(MASK_OF[o.region] || o.region === 'background');
 const deltas = {};
-if (PARAM_LABEL[o.op]) deltas[o.op] = o.op === 'exposure'? o.delta *.1: o.delta; // 曝光：解析单位 → EV
+if (PARAM_LABEL[o.op]) deltas[o.op] = o.op === 'exposure' && !o.absolute ? o.delta / 10: o.delta; // 曝光：解析单位 → EV
 else if (COMPOSITE[o.op]) Object.assign(deltas, COMPOSITE[o.op](o.delta));
 if (Object.keys(deltas).length) {
 if (regional) addParams(jobFor(o.region).params, deltas);
 else if (o.absolute && PARAM_LABEL[o.op]) P.absolutes[o.op] = deltas[o.op];
 else addParams(P.params, deltas);
-P.lines.push(rl + (OP_LABEL[o.op] || PARAM_LABEL[o.op]) + ' ' + (o.delta > 0? '+': '') + o.delta);
+P.lines.push(rl + (OP_LABEL[o.op] || PARAM_LABEL[o.op]) + (o.absolute ? ' 设为 ' : o.delta > 0 ? ' +' : ' ') + (o.op === 'exposure' ? deltas[o.op] + ' EV' : o.delta));
 P.count++; continue;
 }
 if (FILTER_OPS[o.op]) {

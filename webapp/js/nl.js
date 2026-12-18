@@ -58,13 +58,19 @@ function findAttrs(clause) {
 const ATTR_REGION = { skyBlue: 'sky', hueGreen: 'greenery', skinWhiten: 'portrait', skinSmooth: 'portrait' };
 
 function parseClause(rawClause, result) {
-  let clause = rawClause;
+  let clause = rawClause.replace(/＋/g,'+').replace(/[－−]/g,'-');
+  if (/不要|别|不想|无需|不用|不太|不需要|不提亮|不虚化/.test(clause)) {
+    result.unknown.push(rawClause); return;
+  }
+  if (/水印|去掉背景|去背景|黑白.*上色/.test(clause) || LEX.unsupported.some(u => clause.includes(u))) {
+    result.unsupported.push(rawClause); return;
+  }
   for (const n of LEX.nouns) clause = clause.split(n).join('＊');
-  // 不支持的说法：识别出来单独报告
-  for (const u of LEX.unsupported) if (clause.includes(u)) result.unsupported.push(u);
   // 取消/恢复类
   if (/取消|去掉|恢复|还原|清除/.test(clause)) {
     const attrs = findAttrs(clause);
+    if (attrs.some(a=>ATTR_REGION[a.op] || a.op==='blur') || findRegion(clause) !== 'global') { result.unsupported.push(rawClause); return; }
+    if (!attrs.length && !/^(恢复|还原|清除|取消)(所有|全部)?(调节|调整|效果|原图)?$/.test(clause)) { result.unknown.push(rawClause); return; }
     if (attrs.length) for (const g of attrs) result.ops.push({ region: findRegion(clause), op: g.op, reset: true });
     else result.ops.push({ region: 'global', op: 'all', reset: true });
     return;
@@ -91,18 +97,21 @@ function parseClause(rawClause, result) {
   }
   const region = findRegion(clause);
   const mult = findDegree(clause);
-  const negate = /不要|别太|别/.test(clause);
   let produced = styled;
   // 数字直达：参数名 + (加|减|调到|设为) + 数字；无数字时「高/低」给默认步长
   const numericOps = new Set();
   for (const [name, op] of PARAM_ENTRIES) {
-    const re = new RegExp(name + '\\s*(加|减|增加|提高|降低|调到|设为|设置为|到)?\\s*(\\d+|[一二两三四五六七八九十百]+)');
+    const re = new RegExp(name + '\\s*(降低到|提高到|增加到|减少到|加|减|增加|提高|降低|调到|设为|设置为|到)?\\s*([+-]?\\d+(?:\\.\\d+)?|[一二两三四五六七八九十百]+)');
     const m = clause.match(re);
     if (m) {
-      const v = cnToNum(m[2]);
-      if (v != null) {
-        const neg = /减|降低/.test(m[1] || '');
-        result.ops.push({ region, op, delta: neg ? -v : v, absolute: /调到|设为|到/.test(m[1] || '') });
+      const v = Number.isFinite(Number(m[2])) ? Number(m[2]) : cnToNum(m[2]);
+      if (v != null && !numericOps.has(op)) {
+        const absolute = /到|设为|设置为/.test(m[1] || '');
+        const delta = !absolute && /减|降低/.test(m[1] || '') ? -Math.abs(v) : v;
+        if (absolute && (region !== 'global' || Math.abs(delta) > (op === 'exposure' ? 3 : 100))) {
+          result.unsupported.push(rawClause); return;
+        }
+        result.ops.push({ region, op, delta, absolute });
         numericOps.add(op);
         produced = true;
       }
@@ -118,7 +127,6 @@ function parseClause(rawClause, result) {
     let r = ATTR_REGION[g.op] || region;
     if (g.op === 'blur' && r === 'global') r = 'background';
     let delta = Math.round(g.base * g.dir * mult);
-    if (negate) delta = Math.round(-delta * 0.7);
     result.ops.push({ region: r, op: g.op, delta });
     produced = true;
   }
@@ -145,7 +153,7 @@ function parseInstruction(text) {
     if (merged.has(k)) merged.get(k).delta += o.delta;
     else { const c = { ...o }; merged.set(k, c); out.push(c); }
   }
-  for (const o of out) if (o.delta != null && o.op !== 'bw') o.delta = Math.max(-85, Math.min(85, o.delta));
+  for (const o of out) if (!o.absolute && o.delta != null && o.op !== 'bw') o.delta = Math.max(-85, Math.min(85, o.delta));
   result.ops = out;
   return result;
 }

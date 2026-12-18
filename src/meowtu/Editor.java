@@ -335,7 +335,9 @@ public class Editor {
 
     /** 把一摞图层（自下而上）合成为一张图（不含文字）。样式在 StylesBridge 接入点处理。 */
     public BufferedImage compositeStack(List<Layer> stack, int w, int h) {
-        int[] acc = new int[w * h];
+        // 新建的 ARGB 图连续存储，直接累积到输出栅格，避免再复制整张图。
+        BufferedImage result = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        int[] acc = ((java.awt.image.DataBufferInt) result.getRaster().getDataBuffer()).getData();
         for (Layer l : stack) {
             if (!l.visible || l.opacity <= 0) continue;
             if (l.kind.equals("adj")) {
@@ -345,8 +347,9 @@ public class Editor {
                 BufferedImage adjusted = runLayerPipeline(l, backdrop, true);
                 adjusted = StylesBridge.applyInternal(adjusted, l);
                 int[] ext = StylesBridge.externalPaint(l, adjusted, w, h);
-                if (ext != null) Blend.compositeInto(acc, ext, "normal", l.opacity, maskBytes(l, w, h));
-                Blend.compositeInto(acc, Img.pixels(adjusted), l.blendMode, l.opacity, maskBytes(l, w, h));
+                byte[] mask = maskBytes(l, w, h);
+                if (ext != null) Blend.compositeInto(acc, ext, "normal", l.opacity, mask);
+                Blend.compositeInto(acc, Img.pixels(adjusted), l.blendMode, l.opacity, mask);
                 continue;
             }
             if (l.canvas == null) continue;
@@ -359,7 +362,7 @@ public class Editor {
             if (ext != null) Blend.compositeInto(acc, ext, "normal", l.opacity, null);
             Blend.compositeInto(acc, sp, l.blendMode, l.opacity, maskBytes(l, w, h));
         }
-        return Img.fromPixels(w, h, acc);
+        return result;
     }
 
     /** 全分辨率拼合（不含文字）。 */

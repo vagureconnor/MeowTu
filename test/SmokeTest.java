@@ -99,7 +99,7 @@ public class SmokeTest {
         check(hst.total > 0 && hst.mean[Histogram.LUM] > 0, "直方图统计有效");
 
         // 格式往返
-        File dir = new File("/tmp/meowtu-smoke");
+        File dir = java.nio.file.Files.createTempDirectory("meowtu-smoke").toFile();
         dir.mkdirs();
         Formats.save(new File(dir, "t.png"), img, "png", 1f, 100);
         check(Formats.load(new File(dir, "t.png")).getWidth() == 120, "PNG 往返");

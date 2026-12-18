@@ -885,3 +885,45 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
   .slider-row input[type="range"]{height:30px}
   .slider-row input[type="range"]::-webkit-slider-thumb{width:16px;height:16px;margin-top:-6.5px}
 }
+
+/* 工具入口、窄屏工作区和键盘焦点 */
+.tabs,.top-actions{overflow-x:auto;min-width:0;scrollbar-width:thin}
+.tabs .tab{flex:0 0 auto;min-width:48px}
+.top-actions .tbtn{flex-shrink:0}
+#compareView{object-fit:contain}
+#batchResult{max-height:10rem;overflow:auto;overflow-wrap:anywhere}
+#batchResult a{color:#174981}
+#proofDlg{max-width:95vw;max-height:95dvh;border:0;padding:12px}
+#proofDlg div{max-height:78dvh;overflow:auto}
+#proofDlg canvas{display:block;max-width:none}
+#proofDlg::backdrop{background:#1119}
+:focus-visible{outline:2px solid #174981;outline-offset:-2px}
+#app .block-btn.primary,#app #btnExport{background:#204f95;color:white;border-color:#204f95}
+@media(max-width:760px),(max-height:540px){
+ #app #statusbar{display:flex;min-height:26px}
+ #statusText{flex:1;overflow:auto;text-overflow:clip}
+ #app #btnSaveProject,#app #btnExportDlg,#app #btnCompareSlider{display:inline-flex!important}
+ #app #btnExportDlg span{display:inline}
+ #app .top-actions{overflow-x:auto;justify-content:flex-start;flex:1 1 auto}
+ #app .tabs .tab{flex:0 0 auto;min-width:54px}
+ #app #toolrail{overflow:auto}
+}
+@media(max-width:760px) and (orientation:portrait){
+ #app #panel{flex:0 0 clamp(170px,41dvh,410px);min-height:0}
+ #app #toolrail{flex:0 0 auto}
+}
+@media(orientation:landscape) and (max-height:540px){
+ #app #main{flex-direction:row}
+ #app #panel{flex:0 0 min(43vw,340px);min-height:0;max-width:43vw}
+ #app #toolrail{flex:0 0 52px;flex-direction:column}
+ #app #toolrail .tool{flex:0 0 46px}
+}
+
+#compareView{background:#eee}
+@media(max-width:760px),(max-height:540px){
+ #app #panel.collapsed{flex:0 0 auto}
+ #app #exportBox{overflow-x:auto;gap:5px;padding:5px;flex-wrap:nowrap}
+ #app #exportBox .tbtn{white-space:nowrap;min-height:36px;padding:4px 7px;font-size:13px}
+ #app #panelToggle{min-height:30px}
+ #app #sizeInfo{display:none}
+}

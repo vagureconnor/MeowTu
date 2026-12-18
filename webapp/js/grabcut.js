@@ -665,7 +665,7 @@
       outData[p] = data[p];
       outData[p + 1] = data[p + 1];
       outData[p + 2] = data[p + 2];
-      var a = Math.round(alphaFull[i]);
+      var a = Math.round(alphaFull[i] * data[p+3] / 255);
       outData[p + 3] = a < 0 ? 0 : (a > 255 ? 255 : a);
     }
     return makeImageData(W, H, outData);

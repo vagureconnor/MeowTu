@@ -1,0 +1,123 @@
+// 浏览器回归测试。由临时测试页在 app.js 后加载。
+(async()=>{
+ const checks=[];
+ function assert(v,label){if(!v) throw Error(label);checks.push(label);}
+ const report=msg=>{document.body.dataset.result=msg;console.log(msg)};
+ try{
+ const parse=MTNL.parseInstruction;
+ for(const t of ['去掉水印','去掉背景','黑白上色','黑白照片上色','取消背景虚化','背景不要虚化','不要太暗','不要提亮','不要虚化背景','恢复人物亮度','取消美白'])
+   assert(!parse(t).ops.length,t);
+ for(const [t,v,a] of [['亮度-20',-20,false],['亮度设为-30',-30,true],['亮度设为100',100,true],['亮度+20',20,false],['亮度降低到20',20,true],['亮度提高到50',50,true],['曝光设为2',2,true]]){
+   const r=parse(t);assert(r.ops.length===1&&r.ops[0].absolute===a&&r.ops[0].delta===v,t);
+ }
+ assert(MTNLEdit.plan(parse('曝光调到1.5')).absolutes.exposure===1.5,'EV');
+ $('#nlInput').value='<b>测试标记</b>';nlDescribe();assert(!$('#nlRead b')&&$('#nlRead').textContent.includes('<b>'),'text');
+ assert(!MTSelection.rect(5,1,0,0,-1,1).some(Boolean),'rect');
+ const cube='LUT_3D_SIZE 2\n'+'0 0 0\n'.repeat(8);
+ MTLut.parseCube(cube);
+ for(const bad of [cube.replace('2','2abc'), 'LUT_3D_INPUT_RANGE -1 1\n'+cube,cube.replace('0 0 0','-1 0 2')]){
+   let ok=false;try{MTLut.parseCube(bad)}catch(e){ok=true}assert(ok,'lut');
+ }
+ function stroke(pts){
+   const a=new ImageData(64,32),st=MTBrush.createStroke({kind:'paint',color:[255,0,0],size:10,spacing:.5,flow:.5});
+   st.attach(a);st.start(1,10);for(const x of pts)st.move(x,10);return a.data.join(',');
+ }
+ assert(stroke([4,12,40])===stroke([40]),'brush');
+ const c=document.createElement('canvas');c.width=128;c.height=96;
+ const ctx=c.getContext('2d');ctx.fillStyle='#555';ctx.fillRect(0,0,128,96);
+ editor.loadCanvas(c);
+ const pixel=x=>editor.renderFullCanvas().getContext('2d').getImageData(x,8,1,1).data[0];
+ editor.addAdjustmentLayer();editor.setAdjust({brightness:50});
+ assert(pixel(8)>85,'adjust');editor.addLayerMask('black');assert(pixel(8)===85,'mask');
+ ctx.fillStyle='white';ctx.fillRect(0,0,128,96);editor.stampCanvas(c);assert(pixel(8)>85,'mask stamp');
+ editor.undo();assert(pixel(8)===85,'mask undo');editor.redo();
+ editor.selRect(0,0,64,96);assert(pixel(8)>85&&pixel(100)===85,'selection');
+ editor.selNone();
+ const old=JSON.stringify(editor.getHistogram());
+ $('#inText').value='Hi';$('#btnAddText').click();assert(editor.getTexts().length===1,'text added');
+ assert(old!==JSON.stringify(editor.getHistogram()),'histogram');
+ editor.undo();assert(editor.getTexts().length===0,'text undo');editor.redo();
+ const proj=JSON.parse(await serializeProject(await editor.exportProjectAsync()));await editor.importProject(proj);
+ assert(editor.getOriginal().getContext('2d').getImageData(8,8,1,1).data[0]===85,'original');
+ showCompare();assert(compareView.classList.contains('on'),'hold');hideCompare();
+ setCompare(true);assert(cmpCv.width===128,'compare');setCompare(false);
+ assert(editor.getTexts().length===1&&editor.getLayers().length===2,'project');
+ editor.exportRecipe();
+ for(const modify of [p=>p.docW++,p=>p.docW=1e6,p=>p.layers[0].opacity='bad',p=>p.layers[0].image='invalid']){
+   const bad=structuredClone(proj);modify(bad);let failed=false;
+   try{await editor.importProject(bad)}catch(e){failed=true} assert(failed&&editor.getSize().w===128,'reject');
+ }
+ assert((await editor.exportBlob({format:'png'})).type==='image/png','export');
+ let fail=false;try{await editor.exportBlob({scaleTo:{w:1e7,h:1}})}catch(e){fail=true}assert(fail,'limit');
+ const pic=new ImageData(30,30);
+ for(let i=0;i<900;i++){pic.data[i*4]=i%30>10?230:10;pic.data[i*4+3]=100}
+ const cut=await cutAsync(pic,{x:5,y:5,w:20,h:20,width:20,height:20});
+ assert(cut.data.every((v,i)=>i%4!==3||v<=100),'cut');
+ for(const id of ['btnSaveProject','btnCompareSlider','btnExportDlg','statusbar'])assert($('#'+id).getBoundingClientRect().width>0,id);
+ assert(document.querySelectorAll('[role=tab]').length===10,'tabs');
+ $('#btnExportDlg').click(); await Promise.resolve();
+ assert($('#exportDlg').contains(document.activeElement),'focus');
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));assert($('#exportDlg').hidden,'escape');
+ const failResize=await call(()=>editor.resizeTo(16000,3),'改尺寸失败');
+ assert(!failResize && $('#statusText').textContent.includes('12000'),'size warning');
+ let asked=false;
+ const canceled=await editor.importProject(proj,()=>{asked=true;return false;});
+ assert(asked&&canceled===false,'cancel before replace');
+ const originalBlob=HTMLCanvasElement.prototype.toBlob;
+ HTMLCanvasElement.prototype.toBlob=function(cb){cb(new Blob(['ok'],{type:'image/png'}))};
+ let wrong=false;
+ try{await editor.exportBlob({format:'webp'})}catch(e){wrong=true}
+ HTMLCanvasElement.prototype.toBlob=originalBlob;
+ assert(wrong,'webp fallback');
+ const foreign=document.createElement('canvas');foreign.width=342;foreign.height=160;
+ foreign.getContext('2d').fillRect(0,0,342,160);
+ editor.loadCanvas(foreign);
+ startStroke({x:10,y:10},{pointerId:42});
+ strokeCtx.stroke.move(290,130);flushStroke();finishStroke();
+ assert(editor.renderFullCanvas().getContext('2d').getImageData(320,140,1,1).data[3]===255,'brush bounds');
+ const own=await editor.exportProjectAsync();
+ assert(own.original && !own.originalIndex,'independent original');
+ await editor.importProject(proj);editor.undo();
+ assert(editor.getOriginal().width===342,'restore original');editor.redo();
+ assert(editor.getOriginal().width===128,'redo original');
+ const before=editor.getHistory().index;$('#proof').click();$('#proofDlg').close();
+ assert(before===editor.getHistory().index,'proof');
+ const userImage=editor.renderFullCanvas();
+ const context=userImage.getContext('2d');context.clearRect(0,0,1,1);editor.loadCanvas(userImage);
+ assert(hasTransparency(),'one transparent pixel');
+ const small=new Uint8Array(10000);small[5050]=255;
+ assert(MTSelection.expand(small,100,100,8)[5051]===255,'expand');
+ assert(MTSelection.contract(MTSelection.all(10,10),10,10,1)[55]===255,'contract');
+ assert(MTSelection.feather(MTSelection.all(100,100),100,100,8)[5050]===255,'feather');
+ for(const id of ['stage','panel','statusbar','btnExportDlg']) {
+   const b=$('#'+id).getBoundingClientRect();
+   assert(b.width>0&&b.height>0&&b.bottom<=innerHeight+1&&b.right<=innerWidth+1,id+JSON.stringify(b));
+ }
+ const oldClick=HTMLAnchorElement.prototype.click;
+ HTMLAnchorElement.prototype.click=function(){};
+ bumpChange();await doExport('png',1,{scaleTo:{w:32,h:24}});
+ assert(isDirty(),'thumbnail stays dirty');
+ await saveProject();assert(!isDirty(),'project saved');
+ HTMLAnchorElement.prototype.click=oldClick;
+ const javaFile=await fetch('/fixture');
+ if(!javaFile.ok)throw Error('Java fixture missing');
+ await editor.importProject(await javaFile.json());assert(editor.getLayers().length===3,'Java roundtrip');
+ const full=editor.renderFullCanvas();
+ const transparent=new ImageData(8,8);transparent.data.fill(255);
+ transparent.data[3]=0;
+ assert(MTSelection.wand(transparent.data,8,8,1,0,0,false)[0]===0,'wand alpha');
+ const source=new File([await new Promise(r=>full.toBlob(r))],'test.png',{type:'image/png'});
+ const oldAnchor=HTMLAnchorElement.prototype.click;
+ HTMLAnchorElement.prototype.click=function(){};
+ batchRecipe=editor.exportRecipe();
+ const invalid=new File(['bad'],'bad.png',{type:'image/png'});
+ await runBatch([invalid,source]);
+ assert($('#batchResult').textContent.includes('bad.png')&&$('#batchResult a')&&$('#batchResult button'),'batch partial failure');
+ assert($('#statusText').textContent.includes('2/2'),'batch progress');
+ const batch=runBatch([source,source]);
+ $('#batchStop').click();await batch;
+ assert($('#statusText').textContent.includes('已停止'),'batch cancel');
+ HTMLAnchorElement.prototype.click=oldAnchor;
+ report('PASS '+checks.length+' '+innerWidth+'x'+innerHeight);
+ }catch(e){report('FAIL '+e.stack+' after '+checks.length)}
+})();

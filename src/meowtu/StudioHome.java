@@ -18,7 +18,7 @@ final class StudioHome extends JPanel {
         return img != null ? img : landscape();
     }
 
-    StudioHome(Runnable open, Runnable project, Runnable sample) {
+    StudioHome(Runnable open, Runnable project, Runnable sample, Runnable landscape) {
         super(new GridBagLayout());
         setBackground(FlatTheme.CANVAS);
         JPanel card = new JPanel();
@@ -33,7 +33,12 @@ final class StudioHome extends JPanel {
         card.add(Box.createVerticalStrut(10));
         card.add(action("继续编辑工程", project, false));
         card.add(Box.createVerticalStrut(10));
-        card.add(action("体验示例  ·  橘猫", sample, false));
+        card.add(Box.createVerticalStrut(16));
+        card.add(label("调色演示    /    F8 查看前后对比", 13, FlatTheme.ACCENT));
+        card.add(Box.createVerticalStrut(10));
+        card.add(action("橘猫     ·     青橙色调", sample, false));
+        card.add(Box.createVerticalStrut(8));
+        card.add(action("暮色湖畔     ·     黑金色调", landscape, false));
         JPanel art = new JPanel(new BorderLayout(0, 14));
         art.setOpaque(false);
         art.setBorder(BorderFactory.createEmptyBorder(30, 48, 30, 24));
@@ -52,7 +57,7 @@ final class StudioHome extends JPanel {
         addComponentListener(new java.awt.event.ComponentAdapter() {
             @Override public void componentResized(java.awt.event.ComponentEvent e) {
                 int w = Math.min(460, Math.min(getWidth() - 400, (getHeight() - 140) * 2 / 3));
-                art.setVisible(w >= 320);
+                art.setVisible(w >= 250);
                 art.setPreferredSize(new Dimension(w + 72, w * 3 / 2 + 92));
                 revalidate();
             }

@@ -353,6 +353,13 @@
     return !!(LU && st && LU.isActive(st));
   }
 
+  let pipelineFailure = null;
+  function reportFailure(message,error){
+    pipelineFailure=message;
+    console.error(error);
+    if(typeof window!=='undefined' && window.dispatchEvent)
+      window.dispatchEvent(new CustomEvent('mt-error',{detail:message}));
+  }
   function runPipeline(srcCanvas, params, curveLuts, filterId, filterParams, adj, lut) {
     var adjIdentity = paramsIsIdentity(params);
     var AJ = (typeof window !== 'undefined') ? window.MTAdjust : null;
@@ -378,13 +385,13 @@
       if (params.sharpen > 0) px = applySharpen(px, w, h, params.sharpen);
       argbToImageData(px, data);
     }
-    if (hasAdj) { try { AJ.apply(imgData, adj); } catch (e) { /* 调整异常不影响管线 */ } }
+    if (hasAdj) { try { AJ.apply(imgData, adj); } catch (e) { reportFailure('调整处理失败',e); } }
     // LUT 调色段：高级调整之后、滤镜之前（MTLut 三线性采样，强度与 LUT 前像素混合）
-    if (hasLut) { try { window.MTLut.apply(imgData, lut); } catch (e) { /* LUT 异常不影响管线 */ } }
+    if (hasLut) { try { window.MTLut.apply(imgData, lut); } catch (e) { reportFailure('LUT 处理失败',e); } }
     if (filterId) {
       // 滤镜是管线的最后一段：只按当前状态应用一次（状态式，不烘焙、重复点击不叠加）
       var F = (typeof window !== 'undefined') ? window.MTFilters : null;
-      if (F && typeof F.apply === 'function') { try { F.apply(imgData, filterId, filterParams || undefined); } catch (e) { /* 滤镜异常不影响管线 */ } }
+      if (F && typeof F.apply === 'function') { try { F.apply(imgData, filterId, filterParams || undefined); } catch (e) { reportFailure('滤镜处理失败',e); } }
     }
     ctx.putImageData(imgData, 0, 0);
     return work;
@@ -659,6 +666,7 @@
     var filterParams = null;
     var adjState = null;
     var lutState = null;
+    var original = null;
     var texts = [];
     var undoStack = [], redoStack = [];
     // 历史标签（与两栈平行：undoLabels[i] 是 undoStack[i] 那个状态的名字，
@@ -881,6 +889,14 @@
 
     /** 图层在给定尺寸下的「已生效」像素：原 canvas（或预览降采样）过自己的管线。
      *  有选区时，活动层的管线结果只作用于选区内（按覆盖度与原像素混合）。 */
+    function spatialParams(L,w,preview) {
+      if(!preview || w===docW)return L.filterParams;
+      const field={gaussianBlur:'radius',surfaceBlur:'radius',usmSharpen:'radius',motionBlur:'distance',medianDenoise:'radius'}[L.filter];
+      if(!field)return L.filterParams;
+      const def=window.MTFilters?.list.find(f=>f.id===L.filter)?.params.find(p=>p.key===field);
+      if(!def)return L.filterParams;
+      return {...L.filterParams,[field]:Math.max(def.min,(L.filterParams?.[field]??def.def)*w/docW)};
+    }
     function layerRendered(L, w, h, preview) {
       var src = preview ? layerPreview(L, w, h) : L.canvas;
       var AJ = (typeof window !== 'undefined') ? window.MTAdjust : null;
@@ -896,7 +912,7 @@
         if (L._pipePv && L._pipeSrc === src && L._pipeLuts === L.curveLuts && L._pipeSig === sig) {
           out = L._pipePv;
         } else {
-          out = runPipeline(src, L.params, L.curveLuts, L.filter, L.filterParams, L.adj, L.lut);
+          out = runPipeline(src, L.params, L.curveLuts, L.filter, spatialParams(L,w,true), L.adj, L.lut);
           L._pipePv = out; L._pipeSrc = src; L._pipeLuts = L.curveLuts; L._pipeSig = sig;
         }
       }
@@ -1027,11 +1043,13 @@
           if (!layerEditsActive(L)) continue;
           var bc = makeCanvas(w, h);
           bc.getContext('2d').putImageData(acc, 0, 0);
-          var ac = runPipeline(bc, L.params, L.curveLuts, L.filter, L.filterParams, L.adj, L.lut);
+          var ac = runPipeline(bc, L.params, L.curveLuts, L.filter, spatialParams(L,w,preview), L.adj, L.lut);
           var ax = (ac === bc ? bc : ac).getContext('2d', { willReadFrequently: true });
           var ajd = ax.getImageData(0, 0, w, h).data;
-          var k = L.opacity, u = 1 - k;
+          var mask = L.mask && L.maskEnabled ? maskBytesAt(L,w,h) : null;
+          var selection = selCount && L === curLayer() ? selBytesAt(w,h) : null;
           for (var i = 0; i < ad.length; i += 4) {
+            var k = L.opacity * (mask ? mask[i/4]/255 : 1) * (selection ? selection[i/4]/255 : 1), u = 1-k;
             ad[i] = clamp255(Math.round(ad[i] * u + ajd[i] * k));
             ad[i + 1] = clamp255(Math.round(ad[i + 1] * u + ajd[i + 1] * k));
             ad[i + 2] = clamp255(Math.round(ad[i + 2] * u + ajd[i + 2] * k));
@@ -1139,8 +1157,11 @@
     function decodeDataURL(url) {
       return new Promise(function (resolve, reject) {
         if (!url) { resolve(null); return; }
+        if(typeof url!=='string'||!/^data:image\/png;base64,/i.test(url)) return reject(Error('只允许内嵌 PNG'));
         var img = new Image();
         img.onload = function () {
+          if(img.naturalWidth>16384||img.naturalHeight>16384||img.naturalWidth*img.naturalHeight>32000000)
+            return reject(Error('图片尺寸超限'));
           var c = makeCanvas(img.naturalWidth, img.naturalHeight);
           c.getContext('2d').drawImage(img, 0, 0);
           resolve(c);
@@ -1161,6 +1182,7 @@
         emitState();
         return;
       }
+      if(!original) original=bakeCurrent();
       var pd = previewDims();
       var out = compositeStack(layers, pd.w, pd.h, true);
       previewCanvas = out;
@@ -1176,15 +1198,15 @@
 
     // ----- 快照 / 历史 -----
 
-    /** 完整状态快照：全部图层（canvas 克隆 + 各层编辑状态）+ 活动索引 + 文字。 */
+    /** 完整状态快照：全部图层（只读像素引用 + 各层编辑状态）+ 活动索引 + 文字。 */
     function snapshotState() {
       return {
-        docW: docW, docH: docH,
+        original: original, docW: docW, docH: docH,
         layers: layers.map(function (L) {
           return {
             id: L.id, name: L.name, kind: L.kind,
-            canvas: L.canvas ? cloneCanvas(L.canvas) : null,
-            mask: L.mask ? cloneCanvas(L.mask) : null, maskEnabled: L.maskEnabled,
+            canvas: L.canvas, // 像素变更前已复制，历史共享未改动的画布
+            mask: L.mask, maskEnabled: L.maskEnabled,
             visible: L.visible, opacity: L.opacity, blendMode: L.blendMode,
             params: copyParams(L.params), curves: copyCurves(L.curvePts), filter: L.filter,
             filterParams: copyJSON(L.filterParams), adj: copyJSON(L.adj), style: copyJSON(L.style),
@@ -1197,6 +1219,7 @@
     }
 
     function restoreState(s) {
+      original=s.original || null;
       docW = s.docW; docH = s.docH;
       layers = s.layers.map(function (sl) {
         var L = makeLayer(sl.canvas, sl.name, sl.kind);
@@ -1227,10 +1250,25 @@
 
     /** 离散操作的标准开场：当前状态整套入撤销栈（上限 12）、清重做栈。
      *  label = 本次操作的名字，成为操作后当前状态的历史标签。 */
+    // 从新到旧统计只由历史保留的画布。同一张图被多次引用时只计一次。
+    function trimHistory() {
+      const seen=new Set([original]);
+      for(const l of layers){seen.add(l.canvas);seen.add(l.mask);}
+      let bytes=0;
+      for(let i=undoStack.length-1;i>=0;i--){
+        const state=undoStack[i];
+        for(const c of [state.original,...state.layers.flatMap(l=>[l.canvas,l.mask])]){
+          if(c && !seen.has(c)){seen.add(c);bytes+=c.width*c.height*4;}
+        }
+        if(undoStack.length-i>HISTORY_MAX || (bytes>256*1024*1024 && i<undoStack.length-1)){
+          undoStack.splice(0,i+1);undoLabels.splice(0,i+1);break;
+        }
+      }
+    }
     function beginDiscrete(label) {
       undoStack.push(snapshotState());
       undoLabels.push(curLabel);
-      while (undoStack.length > HISTORY_MAX) { undoStack.shift(); undoLabels.shift(); }
+      trimHistory();
       redoStack.length = 0;
       redoLabels.length = 0;
       if (label) curLabel = label;
@@ -1245,12 +1283,14 @@
 
     /** 离散操作的标准收尾：重渲染 + 更新安定快照。 */
     function endDiscrete() {
+      trimHistory();
       render();
       lastSettled = snapshotState();
     }
 
     /** 载入新图（打开/示例图）：单图层文档，清历史与全部状态（含选区）。 */
     function setFreshImage(canvas) {
+      original=canvas;
       docW = canvas.width; docH = canvas.height;
       layers = [makeLayer(canvas, '背景')];
       activeIdx = 0;
@@ -1269,6 +1309,7 @@
     }
 
     function drawSourceToBase(source, w, h) {
+      if(w>16384 || h>16384 || w*h>32000000) throw Error('图片过大，最长边 16384，最多 3200 万像素');
       var c = makeCanvas(w, h);
       c.getContext('2d').drawImage(source, 0, 0);
       setFreshImage(c);
@@ -1417,7 +1458,7 @@
       loadFile: function (file) {
         return new Promise(function (resolve, reject) {
           function useBitmap(bmp) {
-            drawSourceToBase(bmp, bmp.width, bmp.height);
+            try { drawSourceToBase(bmp,bmp.width,bmp.height); } catch(e){ reject(e); }
             if (bmp.close) bmp.close();
             resolve(editor.getSize());
           }
@@ -1425,7 +1466,7 @@
             var url = URL.createObjectURL(file);
             var img = new Image();
             img.onload = function () {
-              drawSourceToBase(img, img.naturalWidth, img.naturalHeight);
+              try { drawSourceToBase(img,img.naturalWidth,img.naturalHeight); } catch(e){ reject(e); }
               URL.revokeObjectURL(url);
               resolve(editor.getSize());
             };
@@ -1542,7 +1583,7 @@
         if (same) return false;
         undoStack.push(lastSettled);
         undoLabels.push(curLabel);
-        while (undoStack.length > HISTORY_MAX) { undoStack.shift(); undoLabels.shift(); }
+        trimHistory();
         redoStack.length = 0;
         redoLabels.length = 0;
         if (label) curLabel = label;
@@ -2137,7 +2178,7 @@
         h = Math.max(1, Math.round(h));
         if (!isFinite(w) || !isFinite(h)) return false;
         // 护栏：超大尺寸会让浏览器直接崩溃，先拦下来
-        if (w > 12000 || h > 12000 || w * h > 100000000) return false;
+        if (w > 12000 || h > 12000 || w * h > 32000000) throw Error('最长边 12000，最多 3200 万像素');
         beginDiscrete('修改尺寸');
         transformAll(function (c) { return resizeCanvasTo(c, w, h); }, w, h);
         return true;
@@ -2162,7 +2203,7 @@
         function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
         var outW = Math.round(Math.max(dist(quad[0], quad[1]), dist(quad[3], quad[2])));
         var outH = Math.round(Math.max(dist(quad[0], quad[3]), dist(quad[1], quad[2])));
-        if (outW < 8 || outH < 8 || outW > 12000 || outH > 12000 || outW * outH > 100000000) return false;
+        if (outW < 8 || outH < 8 || outW > 12000 || outH > 12000 || outW * outH > 32000000) return false;
         var Hm = solveHomography(
           [{ x: 0, y: 0 }, { x: outW, y: 0 }, { x: outW, y: outH }, { x: 0, y: outH }], quad);
         if (!Hm) return false;
@@ -2273,10 +2314,11 @@
        *  一步可撤销（与 selFill 同一合成口径；不重置图层编辑状态）。 */
       stampCanvas: function (src, label) {
         if (!layers.length || !src || !src.width) return false;
-        if (curLayer().kind === 'adj') return false; // 调整层无像素，形状无处落
+        var onMask = maskTargetId!=null && layers.some(l=>l.id===maskTargetId && l.mask);
+        var L = onMask ? maskTargetLayer() : curLayer();
+        if(!L || (onMask ? !L.mask : L.kind==='adj')) return false;
         beginDiscrete(label || '形状');
-        var L = curLayer();
-        var c = cloneCanvas(L.canvas);
+        var c=cloneCanvas(onMask ? L.mask : L.canvas);
         var ctx = c.getContext('2d', { willReadFrequently: true });
         var img = ctx.getImageData(0, 0, docW, docH), dd = img.data;
         var sd = fitToDoc(src).getContext('2d', { willReadFrequently: true }).getImageData(0, 0, docW, docH).data;
@@ -2285,6 +2327,11 @@
           var sa = sd[j + 3] / 255;
           if (!sa) continue;
           var k = sel ? sa * sel[i] / 255 : sa;
+          if(onMask){
+            const gray=0.299*sd[j]+0.587*sd[j+1]+0.114*sd[j+2];
+            dd[j]=dd[j+1]=dd[j+2]=Math.round(dd[j]*(1-k)+gray*k);
+            continue;
+          }
           if (!k) continue;
           var ad = dd[j + 3] / 255, ao = k + ad * (1 - k);
           if (ao <= 0) { dd[j + 3] = 0; continue; }
@@ -2294,7 +2341,7 @@
           dd[j + 3] = Math.round(ao * 255);
         }
         ctx.putImageData(img, 0, 0);
-        setLayerCanvas(L, c);
+        if(onMask) setLayerMask(L,c); else setLayerCanvas(L, c);
         endDiscrete();
         return true;
       },
@@ -2351,6 +2398,7 @@
       },
 
       /** 当前完整效果的全分辨率画布（不改变任何状态）。 */
+      getOriginal: function(){return original;},
       renderFullCanvas: function () {
         if (!layers.length) return null;
         return bakeCurrent();
@@ -2360,7 +2408,23 @@
 
       /** 序列化当前文档为工程对象（纯 JSON 可序列化）：以快照为蓝本，
        *  每层像素与蒙版换成 PNG dataURL（无损），附拼合预览图。 */
-      exportProject: function () {
+      exportProjectAsync: async function () {
+        const state=editor.exportProject(true);
+        const encode=c=>new Promise((resolve,reject)=>c.toBlob(blob=>{
+          if(!blob) return reject(Error('图层编码失败'));
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result);
+          reader.onerror=()=>reject(reader.error);
+          reader.readAsDataURL(blob);
+        },'image/png'));
+        const shared=state.layers.findIndex(l=>l.image===state.original);
+        for(const layer of state.layers) for(const key of ['image','mask'])
+          if(layer[key]) layer[key]=await encode(layer[key]);
+        if(shared>=0){state.originalIndex=shared;delete state.original;}
+        else if(state.original) state.original=await encode(state.original);
+        return state;
+      },
+      exportProject: function (defer) {
         if (!layers.length) return null;
         var s = snapshotState();
         return {
@@ -2373,17 +2437,18 @@
               maskEnabled: sl.maskEnabled,
               params: sl.params, curves: sl.curves, filter: sl.filter,
               filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut,
-              image: sl.canvas ? sl.canvas.toDataURL('image/png') : null,
-              mask: sl.mask ? sl.mask.toDataURL('image/png') : null
+              image: sl.canvas ? defer===true ? sl.canvas : sl.canvas.toDataURL('image/png') : null,
+              mask: sl.mask ? defer===true ? sl.mask : sl.mask.toDataURL('image/png') : null
             };
           }),
-          preview: projectThumb(bakeCurrent())
+          original: defer===true ? s.original : s.original.toDataURL('image/png'),
+          preview: projectThumb(defer===true ? displayCanvas : bakeCurrent())
         };
       },
 
       /** 恢复工程对象：先全量校验 + 解码全部图片，成功后才以一步可撤销
        *  （标签「打开工程」）替换当前文档；任何失败都 reject 且不动当前文档。 */
-      importProject: function (proj) {
+      importProject: function (proj, confirmReplace) {
         function bad(msg) { return Promise.reject(new Error(msg)); }
         if (!proj || typeof proj !== 'object') return bad('工程文件已损坏，无法打开');
         if (proj.format !== PROJECT_FORMAT) return bad('这不是喵图工程文件');
@@ -2399,10 +2464,64 @@
             if (!Array.isArray(pl.curves[CURVE_KEYS[c]])) return bad('工程文件已损坏，无法打开');
           }
         }
-        var jobs = [];
-        proj.layers.forEach(function (p) { jobs.push(decodeDataURL(p.image), decodeDataURL(p.mask)); });
-        return Promise.all(jobs).then(function (cs) {
+        if (!Number.isSafeInteger(proj.docW) || !Number.isSafeInteger(proj.docH) ||
+            Math.max(proj.docW,proj.docH)>16384 || proj.docW*proj.docH>32000000 ||
+            proj.layers.length>128 || proj.layers.length*proj.docW*proj.docH>96000000)
+          return bad('工程尺寸或图层数过大');
+        if (proj.texts != null && (!Array.isArray(proj.texts) || proj.texts.some(t=>!t || typeof t.text!=='string'||['x','y','size'].some(k=>t[k]!=null&&!Number.isFinite(t[k])))))
+          return bad('文字对象无效');
+        if(proj.activeIdx!=null && (!Number.isInteger(proj.activeIdx)||proj.activeIdx<0||proj.activeIdx>=proj.layers.length))
+          return bad('活动图层无效');
+        if(!proj.layers.some(l=>l.kind==='pixel')) return bad('缺少像素层');
+        if(proj.originalIndex!=null && (!Number.isInteger(proj.originalIndex)||proj.layers[proj.originalIndex]?.kind!=='pixel'))
+          return bad('原图索引无效');
+        const ids=new Set();
+        const urls = [];
+        for (const p of proj.layers) {
+          if(!['string','number'].includes(typeof p.id)||ids.has(p.id)||
+             (p.name!=null && typeof p.name!=='string')||
+             (p.maskEnabled!=null && typeof p.maskEnabled!=='boolean')||
+             (p.blendMode!=null && typeof p.blendMode!=='string')||
+             (p.filter!=null && typeof p.filter!=='string')||
+             ['filterParams','adj','lut','style'].some(k=>p[k]!=null && (typeof p[k]!=='object'||Array.isArray(p[k]))))
+            return bad('图层属性无效');
+          ids.add(p.id);
+          if(p.lut && p.lut.id==='custom'){
+            try{window.MTLut.parseCube(p.lut.cube);}catch(e){return bad('自定义 LUT 无效');}
+          }
+          if (typeof p.params!=='object' || Array.isArray(p.params) || PARAM_DEFS.some(([key,min,max])=>!Number.isFinite(p.params[key]) || p.params[key]<min || p.params[key]>max) ||
+              (p.opacity!=null && !(Number.isFinite(p.opacity)&&p.opacity>=0&&p.opacity<=1)) ||
+              (p.visible!=null && typeof p.visible!=='boolean') ||
+              CURVE_KEYS.some(k=>p.curves[k].some(pt=>!Array.isArray(pt)||pt.length!==2||!pt.every(Number.isFinite))))
+            return bad('图层参数无效');
+          for (const url of [p.image,p.mask]) {
+            if (url!=null && (typeof url!=='string'||!/^data:image\/png;base64,/i.test(url))) return bad('工程仅支持内嵌 PNG');
+            if (p.kind==='pixel' && !p.image) return bad('缺少图层图片');
+            if (url) {
+              try {
+                const head=atob(url.split(',')[1].slice(0,32));
+                const view=new DataView(Uint8Array.from(head,c=>c.charCodeAt(0)).buffer);
+                if (view.getUint32(0)!==0x89504e47 || view.getUint32(16)!==proj.docW || view.getUint32(20)!==proj.docH)
+                  return bad('图层或蒙版尺寸不符');
+              } catch(e) { return bad('图片数据无效'); }
+            }
+            urls.push(url);
+          }
+        }
+        return (async () => {
+          const cs=[];
+          for (const url of urls) {
+            const c=await decodeDataURL(url);
+            if (c && (c.width!==proj.docW || c.height!==proj.docH)) throw Error('图层尺寸不符');
+            cs.push(c);
+          }
+          if(proj.original!=null) cs.push(await decodeDataURL(proj.original));
+          if(confirmReplace && !await confirmReplace())return null;
+          return cs;
+        })().then(function (cs) {
+          if(!cs)return false;
           var s = {
+            original: proj.originalIndex!=null ? cs[proj.originalIndex*2] : cs[urls.length],
             docW: proj.docW, docH: proj.docH,
             activeIdx: typeof proj.activeIdx === 'number' ? proj.activeIdx : proj.layers.length - 1,
             texts: Array.isArray(proj.texts) ? proj.texts : [],
@@ -2422,6 +2541,7 @@
           maskTargetId = null;
           tfQuad = null;
           beginDiscrete('打开工程');
+          selMask=null;selCount=0;selRev++;
           restoreState(s);
           return editor.getSize();
         });
@@ -2547,7 +2667,7 @@
         if (!redoStack.length) return false;
         undoStack.push(snapshotState());
         undoLabels.push(curLabel);
-        while (undoStack.length > HISTORY_MAX) { undoStack.shift(); undoLabels.shift(); }
+        trimHistory();
         curLabel = redoLabels.pop();
         restoreState(redoStack.pop());
         return true;
@@ -2573,12 +2693,16 @@
       exportBlob: function (options) {
         if (!layers.length) return Promise.reject(new Error('MT: no image loaded'));
         options = options || {};
+        pipelineFailure=null;
+        const target=options.scaleTo||{w:docW,h:docH};
+        if(![target.w,target.h].every(n=>Number.isSafeInteger(n)&&n>0&&n<=16384)||target.w*target.h>32000000)
+          return Promise.reject(Error('导出尺寸无效，最长边 16384，最多 3200 万像素'));
         var typeMap = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' };
         var type = typeMap[options.format || 'png'] || 'image/png';
         var quality = typeof options.quality === 'number' ? clamp(options.quality, 0, 1) : 0.92;
         var out;
         var single = layers.length === 1 ? layers[0] : null;
-        if (single && single.kind === 'pixel' && !single.mask && single.visible && single.opacity === 1 && single.blendMode === 'normal') {
+        if (single && !single.style && single.kind === 'pixel' && !single.mask && single.visible && single.opacity === 1 && single.blendMode === 'normal') {
           // 单层快速路径：与旧版一致，恒等时直接用原画布
           out = runPipeline(single.canvas, single.params, single.curveLuts, single.filter, single.filterParams, single.adj, single.lut);
           if (out !== single.canvas && selMask && selCount > 0) constrainInPlace(out, single.canvas, docW, docH);
@@ -2589,6 +2713,7 @@
         } else {
           out = bakeCurrent();
         }
+        if(pipelineFailure)return Promise.reject(Error(pipelineFailure));
         // 导出对话框的缩放（PhotoCraft Export As 的 size 口径）：等比缩放后的尺寸
         if (options.scaleTo && (options.scaleTo.w !== out.width || options.scaleTo.h !== out.height)) {
           var sc = makeCanvas(Math.max(1, Math.round(options.scaleTo.w)), Math.max(1, Math.round(options.scaleTo.h)));
@@ -2607,7 +2732,8 @@
         }
         return new Promise(function (resolve, reject) {
           out.toBlob(function (blob) {
-            if (blob) resolve(blob);
+            if (blob && blob.type!==type) reject(Error('浏览器不支持所选编码，请改用 PNG'));
+            else if (blob) resolve(blob);
             else reject(new Error('MT: export failed'));
           }, type, quality);
         });
@@ -2620,7 +2746,7 @@
           satSum: 0, satCount: 0, castR: 0, castG: 0, castB: 0, castW: 0, samples: 0 };
         if (!layers.length || !previewCanvas) return result;
         var w = previewCanvas.width, h = previewCanvas.height;
-        var data = previewCanvas.getContext('2d', { willReadFrequently: true })
+        var data = displayCanvas.getContext('2d', { willReadFrequently: true })
           .getImageData(0, 0, w, h).data;
         var step = Math.max(1, Math.floor(Math.sqrt(w * h / 1000000)));
         for (var y = 0; y < h; y += step) {

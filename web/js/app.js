@@ -22,6 +22,7 @@ try {
   }
 } catch (e) { console.error(e); }
 
+window.addEventListener('mt-error',e=>queueMicrotask(()=>setStatus(e.detail+'，请检查效果设置')));
 function setStatus(t) { $('#statusText').textContent = t; }
 if (!editor) setStatus('编辑引擎未就绪，请刷新页面重试');
 
@@ -112,36 +113,13 @@ async function call(fn, failMsg) {
   } catch (e) { setStatus((failMsg || '操作失败') + '：' + (e && e.message ? e.message : '未知错误')); return false; }
 }
 
-/* ---------------- 原图快照（对比用） ---------------- */
-let origURL = null;
-function setOrig(url) {
-  if (origURL && origURL.startsWith('blob:')) URL.revokeObjectURL(origURL);
-  origURL = url;
-}
-function snapshotFromCanvas() {
-  try { setOrig(editorCanvas.toDataURL('image/png')); } catch (e) { /* 忽略 */ }
-}
 /* ---- 修改追踪：有没有未导出的修改（打开新图/关页前提醒用） ---- */
 let changeCounter = 0;
 let exportedCounter = 0;
 function bumpChange() { changeCounter++; }
-function hasPendingEdits() {
-  if (texts.length > 0) return true;
-  try {
-    if (editor && editor.getAdj && editor.getAdj()) return true;
-    if (editor && editor.getFilter && editor.getFilter()) return true;
-  } catch (e) { /* 忽略 */ }
-  for (const k in sliderEls) if (parseFloat(sliderEls[k].input.value) !== 0) return true;
-  for (const ch of ['rgb', 'r', 'g', 'b']) {
-    const p = curveState.points[ch];
-    if (p.length !== 2 || p[0][0] !== 0 || p[0][1] !== 0 || p[1][0] !== 255 || p[1][1] !== 255) return true;
-  }
-  return false;
-}
 function isDirty() {
   if (!hasImg()) return false;
-  if (changeCounter === exportedCounter) return false;
-  return (lastState && lastState.canUndo) || hasPendingEdits();
+  return changeCounter !== exportedCounter;
 }
 /* 自制确认框（放弃未导出修改？） */
 let confirmResolve = null;
@@ -205,20 +183,30 @@ function afterOp(label) {
 }
 
 /* ---------------- 打开图片 / 工程：选文件 / 拖拽 / 粘贴 ---------------- */
-async function loadFile(file) {
+let opening = false, docVersion = 0;
+async function openOne(task) {
+  if (opening) { setStatus('正在打开其他文件，请稍后再试'); return false; }
+  opening = true;
+  try { return await task(); } catch(e) { setStatus('打开失败：'+e.message); return false; }
+  finally { opening = false; }
+}
+function loadFile(file) { return openOne(()=>openImage(file)); }
+async function openImage(file) {
   if (!editor || !file) return;
-  if (/\.meowtu$/i.test(file.name || '')) { loadProjectFile(file); return; }
+  if (/\.meowtu$/i.test(file.name || '')) { return loadProjectFile(file); }
   if (file.type && !file.type.startsWith('image/')) { setStatus('这不是图片文件'); return; }
+  if(file.size>128*1024*1024) throw Error("图片超过 128 MiB");
   if (isDirty() && !await confirmDiscard()) { setStatus('已取消打开'); return; }
+  const oldFormat=sourceFormat, oldBytes=sourceBytes;
   sourceFormat = { 'image/jpeg': 'jpeg', 'image/webp': 'webp', 'image/png': 'png' }[file.type] || 'png';
   sourceBytes = file.size || 0;
   setStatus('正在打开 ' + (file.name || '图片') + '…');
   const ok = await call(() => editor.loadFile(file), '打开失败');
+  if (!ok) { sourceFormat=oldFormat; sourceBytes=oldBytes; return; }
   if (ok) {
-    try { setOrig(URL.createObjectURL(file)); } catch (e) { snapshotFromCanvas(); }
     setStatus('已打开 ' + (file.name || '图片'));
     exitSelectMode();
-    exportedCounter = changeCounter;
+    docVersion++; lastCutSource=null; exportedCounter = changeCounter;
     syncUIFromEngine();
     refresh();
     applyExportDefault();
@@ -227,18 +215,21 @@ async function loadFile(file) {
 /* 打开 .meowtu 工程：解析 JSON → 引擎校验恢复（一步可撤销）；
    文件损坏/版本不符时引擎给中文错误，当前文档不受影响。 */
 async function loadProjectFile(file) {
-  if (isDirty() && !await confirmDiscard()) { setStatus('已取消打开'); return; }
+  if(file.size>128*1024*1024) throw Error('工程超过 128 MiB');
   setStatus('正在打开工程 ' + (file.name || '') + '…');
   let proj = null;
   try { proj = JSON.parse(await file.text()); }
   catch (e) { setStatus('打开工程失败：文件已损坏，不是有效的工程文件'); return; }
-  const ok = await call(() => editor.importProject(proj), '打开工程失败');
+  if (!proj || !Array.isArray(proj.layers)) throw Error('不是有效工程');
+  const ok = await call(() => editor.importProject(proj,async()=>{
+    if(!isDirty() || await confirmDiscard())return true;
+    setStatus('已取消打开');return false;
+  }), '打开工程失败');
   if (ok) {
     sourceFormat = null; sourceBytes = 0;
-    setStatus('已打开工程 ' + (file.name || ''));
+    setStatus('已打开工程 ' + (file.name || '') + (proj.original || proj.originalIndex!=null ? '' : ' · 旧工程缺少原片，以打开时的合成图对比'));
     exitSelectMode();
-    snapshotFromCanvas();
-    exportedCounter = changeCounter;
+    docVersion++; lastCutSource=null; exportedCounter = changeCounter;
     syncUIFromEngine();
     refresh();
     applyExportDefault();
@@ -277,6 +268,7 @@ let histTimer = null;
 let lastState = null;
 function refresh(state) {
   const has = hasImg();
+  editorCanvas.setAttribute('aria-label',has ? '图像预览，'+imgSize().w+' × '+imgSize().h+' 像素，'+editor.getLayers().length+' 个图层' : '未载入图片');
   $('#dropzone').hidden = has;
   wrap.style.visibility = has ? 'visible' : 'hidden';
   fitDisplay();
@@ -348,6 +340,11 @@ function switchTab(name) {
   if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
   else if (mode === 'transform') exitTransform(false);
   currentTab = name;
+  $$('.tab').forEach(t=>{
+    t.setAttribute('aria-selected',String(t.dataset.tab===name));
+    t.tabIndex=t.dataset.tab===name?0:-1;
+    if(t.tabIndex===0)t.scrollIntoView({inline:'nearest',block:'nearest'});
+  });
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.page').forEach(p => p.classList.toggle('active', p.dataset.page === name));
   if (name === 'text') setMode('text');
@@ -452,13 +449,13 @@ $('#selOk').addEventListener('click', () => {
   }
 });
 function runPerspective(quad) {
-  exitSelectMode();
   $('#busyText').textContent = '正在做透视矫正…';
   $('#busy').hidden = false;
   setTimeout(async () => {
     const ok = await call(() => editor.warpPerspective(quad), '透视矫正失败');
     $('#busy').hidden = true;
-    if (ok) afterOp('透视矫正完成');
+    if (ok) { exitSelectMode(); afterOp('透视矫正完成'); }
+    else setStatus('透视矫正失败，请调整四角位置或缩小范围后重试');
   }, 60);
 }
 
@@ -924,6 +921,7 @@ overlay.addEventListener('pointermove', e => {
     perspQuad[dragInfo.idx] = clampPoint({ x: p.x, y: p.y });
     drawOverlay();
   } else if (dragInfo.kind === 'text') {
+    if(!dragInfo.moved){ editor.beginOp('移动文字'); dragInfo.moved=true; }
     dragInfo.obj.x = Math.round(p.x - dragInfo.dx);
     dragInfo.obj.y = Math.round(p.y - dragInfo.dy);
     syncTexts();
@@ -936,6 +934,7 @@ overlay.addEventListener('pointerup', e => {
   if (strokeCtx) finishStroke();
   else if (shapeDrag) commitShape();
   if (dragInfo && (dragInfo.kind === 'seldrag' || dragInfo.kind === 'lasso')) commitSelDraft();
+  if(dragInfo?.kind==='text' && dragInfo.moved) editor.endOp();
   dragInfo = null;
 });
 overlay.addEventListener('pointercancel', e => {
@@ -944,6 +943,7 @@ overlay.addEventListener('pointercancel', e => {
   tfDrag = null;
   if (strokeCtx) finishStroke();
   if (shapeDrag) { shapeDrag = null; drawOverlay(); }
+  if(dragInfo?.kind==='text' && dragInfo.moved) editor.endOp();
   dragInfo = null;
   if (selDraft) { selDraft = null; drawOverlay(); }
 });
@@ -968,7 +968,8 @@ overlay.addEventListener('dblclick', () => { if (mode === 'transform') exitTrans
                 mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, x: view.x, y: view.y };
       pan = null;
       // 取消单指拖动，选框停在第二指落下前的位置
-      dragInfo = null; tfDrag = null; activePointerId = null;
+      if(dragInfo?.kind==='text' && dragInfo.moved) editor.endOp();
+  dragInfo = null; tfDrag = null; activePointerId = null;
       if (strokeCtx) finishStroke();
       if (selDraft) { selDraft = null; drawOverlay(); }
     } else if (pts.size === 1 && mode === 'browse' && view.s > 1) {
@@ -1041,7 +1042,22 @@ function commitSelDraft() {
    输入取活动层的全分辨率已生效像素（图层模型下抠图只作用于活动层）；
    结果经 applyCanvas 回灌到活动层，作为一步可撤销操作（历史不清空）。 */
 let lastCutSource = null;   // 最近一次抠图前的原图（「虚化原图」背景用）
+function cutAsync(img,rect){
+  if(!window.Worker || location.protocol==='file:') return Promise.resolve(window.MTGrabCut.cut(img,rect));
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('js/cut-worker.js');
+    worker.onerror=()=>{worker.terminate();reject(Error('后台抠图失败'));};
+    worker.onmessage=e=>{worker.terminate();e.data.error?reject(Error(e.data.error)):resolve(e.data);};
+    worker.postMessage({img,rect},[img.data.buffer]);
+  });
+}
+function activeCanvas(){
+  const layer=editor.getLayers()[editor.getActiveLayerIndex()];
+  return layer && editor.getLayerCanvas(layer.id);
+}
 function runGrabCut(rect) {
+  const originalLayer=activeCanvas(), version=docVersion, edits=changeCounter;
+  const stale=()=>version!==docVersion || edits!==changeCounter || originalLayer!==activeCanvas();
   if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以抠图，请先切换到一个像素图层'); return; }
   if (!window.MTGrabCut || typeof window.MTGrabCut.cut !== 'function') { setStatus('抠图模块未就绪'); return; }
   if (!editor || typeof editor.renderActiveLayerCanvas !== 'function') { setStatus('编辑引擎未就绪'); return; }
@@ -1054,18 +1070,19 @@ function runGrabCut(rect) {
     try {
       const full = editor.renderActiveLayerCanvas();
       if (!full) { fail('没有图片'); return; }
-      lastCutSource = full;
+      if(stale())return fail("图层已改变，请重试");
       const fctx = full.getContext('2d');
       const imgData = fctx.getImageData(0, 0, full.width, full.height);
       const handle = r => {
+        if(stale())return fail("图层已改变，已忽略旧结果");
         if (!r || !r.width) { fail('结果格式无法识别'); return; }
         const c = document.createElement('canvas');
         c.width = r.width; c.height = r.height;
         c.getContext('2d').putImageData(r, 0, 0);
         $('#busy').hidden = true;
-        call(() => editor.applyCanvas(c), '抠图失败').then(ok => { if (ok) { afterOp('抠图完成'); applyExportDefault(); } });
+        if(editor.applyCanvas(c)!==false){lastCutSource={source:full,layer:activeCanvas()};afterOp('抠图完成');applyExportDefault();}
       };
-      const result = window.MTGrabCut.cut(imgData, rect);
+      const result = cutAsync(imgData,rect);
       if (result && typeof result.then === 'function') {
         result.then(handle).catch(err => fail(err && err.message ? err.message : '未知错误'));
       } else {
@@ -1088,14 +1105,22 @@ function applyBackground(bg) {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以换背景，请先切换到一个像素图层'); return; }
   const size = imgSize(); if (!size) return;
-  let blurCanvas = null;
-  if (bg.type === 'blur') {
-    const src = (lastCutSource && lastCutSource.width === size.w && lastCutSource.height === size.h)
-      ? lastCutSource : editor.renderFullCanvas();
+  const subject=editor.renderActiveLayerCanvas();
+  let transparent=false;
+  const ctx=subject.getContext('2d');
+  for(let y=0;y<size.h&&!transparent;y+=64){
+    const d=ctx.getImageData(0,y,size.w,Math.min(64,size.h-y)).data;
+    for(let i=3;i<d.length;i+=4)if(d[i]<255){transparent=true;break;}
+  }
+  if(!transparent){setStatus('主体无透明区域，请先抠图');return;}
+  let blurCanvas=null;
+  if(bg.type==='blur'){
+    if(!lastCutSource || lastCutSource.layer!==activeCanvas()){setStatus('没有该图层的抠图原片，请重新抠图或选纯色背景');return;}
+    const src=lastCutSource.source;
     blurCanvas = editor.applyStateToCanvas(src, { filter: 'gaussianBlur', filterParams: { radius: Math.max(10, Math.round(Math.min(size.w, size.h) * .045)) } });
   }
   const bgCanvas = window.MTNLEdit.renderBackground(bg, size.w, size.h, blurCanvas);
-  const softened = window.MTNLEdit.softenAlpha(editor.renderActiveLayerCanvas());
+  const softened = window.MTNLEdit.softenAlpha(subject);
   editor.beginOp('一键换背景');
   editor.replaceActiveCanvas(softened);
   editor.insertLayerBelowActive(bgCanvas, '背景·' + bg.name);
@@ -1117,7 +1142,10 @@ if (window.MTNLEdit) {
 /* ---------------- 一句话修图 ----------------
    MTNL 解析（nl/ 生成，纯规则）→ MTNLEdit 落地；解读区先行展示，点执行才改图。 */
 let nlParsed = null;
-function nlDescribe() {
+function nlDescribe(){
+  try { describeInstruction(); } catch(e){nlParsed=null;$('#nlRead').textContent='无法解读，请检查输入';console.error(e);}
+}
+function describeInstruction() {
   const box = $('#nlRead');
   const text = $('#nlInput').value.trim();
   nlParsed = null;
@@ -1126,10 +1154,14 @@ function nlDescribe() {
   const r = window.MTNL.parseInstruction(text);
   nlParsed = r;
   const lines = window.MTNLEdit.describe(r);
+  if(r.ops.some(o=>o.region!=='global')) lines.push('区域效果将写入像素，可整体撤销。肤色和背景按颜色或中心位置估算，请检查边缘。');
+  const esc = v => String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
   let html = '';
-  if (lines.length) html += '<ul>' + lines.map(l => '<li>' + l + '</li>').join('') + '</ul>';
-  if (r.unsupported.length) html += '<p class="nl-bad">这些暂时做不了：' + r.unsupported.join('、') + '</p>';
-  if (r.unknown.length) html += '<p class="nl-ex">没听懂：「' + r.unknown.join('」「') + '」</p>';
+  if (lines.length) html += '<ul>' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>';
+  if (r.unsupported.length) html += '<p class="nl-bad">这些暂时做不了：' + r.unsupported.map(esc).join('、') + '</p>';
+  if (r.unknown.length) html += '<p class="nl-ex">没听懂：「' + r.unknown.map(esc).join('」「') + '」</p>';
+  if(r.unsupported.some(v=>/取消|去掉|恢复|还原/.test(v)) && !r.unsupported.some(v=>/水印|去掉背景/.test(v)))
+    html+='<p class="nl-ex">区域效果无法单独重置，请使用撤销或历史记录。</p>';
   if (!lines.length && !r.unsupported.length) {
     html += '<p class="nl-ex">没太听懂，可以试试：「让天空更蓝」「照片太暗了」「背景虚化，人物亮一点」「来点电影感」。</p>';
   } else if (!lines.length && r.unsupported.length) {
@@ -1144,9 +1176,11 @@ $('#btnNLGo').addEventListener('click', async () => {
   const r = nlParsed;
   if (!r || (!r.ops.length && !r.unsupported.length)) { setStatus('没听懂这句，看看下面的示例换个说法'); return; }
   if (!r.ops.length) { setStatus('这些暂时做不了：' + r.unsupported.join('、')); return; }
-  const res = await withBusy('一句话修图中…', () => window.MTNLEdit.apply(editor, r));
+  let res;
+  try { res = await withBusy('一句话修图中…', () => window.MTNLEdit.apply(editor, r)); } catch(e) { setStatus('修图失败：'+e.message); return; }
   let msg = '一句话修图完成：执行了 ' + res.done + ' 项';
   if (res.skipped) msg += '；有 ' + res.skipped + ' 组区域调整需要像素图层，已跳过';
+  if(res.baked) msg+='；区域效果已写入像素，可撤销';
   if (r.unsupported.length) msg += '；做不了的：' + r.unsupported.join('、');
   afterOp(msg);
 });
@@ -1346,9 +1380,10 @@ curveCanvas.addEventListener('pointerdown', e => {
   if (best < 0) {
     const nx = Math.max(0, Math.min(255, Math.round(x)));
     const ny = Math.max(0, Math.min(255, Math.round(y)));
-    pts.push([nx, ny]);
-    best = pts.length - 1;
+    best=pts.findIndex(pt=>pt[0]===nx);
+    if(best<0){ pts.push([nx,ny]); pts.sort((a,b)=>a[0]-b[0]); best=pts.findIndex(pt=>pt[0]===nx); }
   }
+  curveCanvas.tabIndex=0; curveCanvas.focus({preventScroll:true});
   curveDrag = best;
   curveSel = best;
   curveCanvas.setPointerCapture(e.pointerId);
@@ -1358,7 +1393,9 @@ curveCanvas.addEventListener('pointermove', e => {
   if (curveDrag == null) return;
   const { x, y } = curveXY(e);
   const pts = curveState.points[curveState.channel];
-  pts[curveDrag] = [Math.max(0, Math.min(255, Math.round(x))), Math.max(0, Math.min(255, Math.round(y)))];
+  const locked=curveDrag===0 ? 0 : curveDrag===pts.length-1 ? 255 :
+      Math.max(pts[curveDrag-1][0]+1, Math.min(pts[curveDrag+1][0]-1,Math.round(x)));
+  pts[curveDrag] = [locked, Math.max(0, Math.min(255, Math.round(y)))];
   drawCurve(); applyCurves();
 });
 curveCanvas.addEventListener('pointerup', () => { curveDrag = null; checkpoint('曲线'); });
@@ -1373,7 +1410,7 @@ curveCanvas.addEventListener('dblclick', e => {
     const d = Math.hypot(pad + qx / 255 * (W - 2 * pad) - px, pad + (255 - qy) / 255 * (H - 2 * pad) - py);
     if (d < bestD) { bestD = d; best = i; }
   });
-  if (best >= 0) { pts.splice(best, 1); curveSel = -1; drawCurve(); applyCurves(); checkpoint('曲线'); }
+  if (best > 0 && best < pts.length-1) { pts.splice(best, 1); curveSel = -1; drawCurve(); applyCurves(); checkpoint('曲线'); }
 });
 // Esc 退出选框/透视模式；Delete/Backspace 删除选中的曲线点（双击删点的兜底）
 document.addEventListener('keydown', e => {
@@ -1384,7 +1421,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
   const pts = curveState.points[curveState.channel];
-  if (curveSel < 0 || curveSel >= pts.length || pts.length <= 2) return;
+  if (currentTab!=='adjust' || document.activeElement!==curveCanvas || curveSel <= 0 || curveSel >= pts.length-1 || pts.length <= 2) return;
   pts.splice(curveSel, 1);
   curveSel = -1;
   drawCurve(); applyCurves(); checkpoint('曲线');
@@ -1685,6 +1722,7 @@ function sliderRowEl(label, min, max, step, value, onInput, onChange) {
     e.target.value = '';
     if (!f) return;
     try {
+      if(f.size>16777216) throw Error('LUT 文件超过 16 MiB');
       const text = await f.text();
       LU.parseCube(text); // 只为校验（引擎应用时会再解析并缓存）
       customState = { id: 'custom', name: f.name, cube: text, strength: 100 };
@@ -2278,10 +2316,24 @@ function startStroke(p, e) {
                                : { kind: 'paint', color: fg, opacity: tp.opacity / 100 });
   }
   const ctx2 = info.canvas.getContext('2d', { willReadFrequently: true });
-  const img = ctx2.getImageData(0, 0, info.w, info.h);
+  const img = ctx2.createImageData(info.w,info.h);
+  // 笔触只读取覆盖到的 128 像素块。涂抹的取样范围由笔尖和拾色缓冲共同决定。
+  const loaded=new Set();
+  opts.readRegion=(left,top,width,height)=>{
+    const x0=Math.max(0,Math.floor(left/128)*128),y0=Math.max(0,Math.floor(top/128)*128);
+    for(let y=y0;y<Math.min(info.h,top+height);y+=128) for(let x=x0;x<Math.min(info.w,left+width);x+=128){
+      const key=y*info.w+x;
+      if(loaded.has(key))continue;
+      const w=Math.min(128,info.w-x),h=Math.min(128,info.h-y);
+      const tile=ctx2.getImageData(x,y,w,h).data;
+      for(let j=0;j<h;j++) img.data.set(tile.subarray(j*w*4,(j+1)*w*4),((y+j)*info.w+x)*4);
+      loaded.add(key);
+    }
+  };
+
   const stroke = window.MTBrush.createStroke(opts);
   stroke.attach(img);
-  strokeCtx = { stroke, ctx: ctx2, img };
+  strokeCtx = { stroke, ctx: ctx2, img, ensure:opts.readRegion };
   try { overlay.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
   stroke.start(p.x, p.y);
   flushStroke();
@@ -2290,6 +2342,7 @@ function flushStroke() {
   if (!strokeCtx) return;
   const d = strokeCtx.stroke.dirty;
   if (isFinite(d.x0) && d.x1 > d.x0 && d.y1 > d.y0) {
+    strokeCtx.ensure(d.x0,d.y0,d.x1-d.x0,d.y1-d.y0);
     strokeCtx.ctx.putImageData(strokeCtx.img, 0, 0, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     strokeCtx.stroke.clearDirty();
     editor.paintRefresh();
@@ -2309,8 +2362,11 @@ function commitShape() {
   shapeDrag = null;
   drawOverlay();
   if (!d || !window.MTBrush) return;
+  if(!$('#chkShapeStroke').checked && (shapeTool==='line'||!$('#chkShapeFill').checked)){
+    setStatus('请启用描边或填充，直线需要描边'); return;
+  }
   if (shapeTool !== 'line' && (Math.abs(d.x1 - d.x0) < 2 || Math.abs(d.y1 - d.y0) < 2)) { setStatus('形状太小，没有画'); return; }
-  if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以画形状，请先切换到像素图层'); return; }
+  if (activeIsAdj() && editor.getMaskTarget()==null) { setStatus('当前是调整图层，没有像素可以画形状，请先切换到像素图层'); return; }
   const sz = imgSize();
   if (!sz) return;
   const tmp = document.createElement('canvas');
@@ -2360,11 +2416,12 @@ function drawBrushOverlay(ctx, ox, oy, sx, sy, dpr) {
       for (let i = 1; i < geom.pts.length; i++) ctx.lineTo(X(geom.pts[i][0]), Y(geom.pts[i][1]));
       ctx.closePath();
     }
-    ctx.fillStyle = 'rgba(77,163,255,0.30)';
-    ctx.fill();
-    ctx.strokeStyle = '#4da3ff';
-    ctx.lineWidth = 1.6 * dpr;
-    ctx.stroke();
+    if(geom.type!=='line' && $('#chkShapeFill').checked) {
+      ctx.fillStyle=$('#inShapeFill').value; ctx.fill();
+    }
+    if($('#chkShapeStroke').checked) {
+      ctx.strokeStyle=$('#inShapeStroke').value; ctx.lineWidth=shapeStrokeW*sx; ctx.stroke();
+    }
     ctx.restore();
     return;
   }
@@ -2509,9 +2566,9 @@ $('#inH').addEventListener('input', () => {
   if (h > 0 && sizeRatio) $('#inW').value = Math.max(1, Math.round(h * sizeRatio));
 });
 $('#btnResize').addEventListener('click', async () => {
-  const w = Math.round(parseFloat($('#inW').value));
-  const h = Math.round(parseFloat($('#inH').value));
-  if (!w || !h || w < 1 || h < 1) { setStatus('宽高要填正整数'); return; }
+  const w = Number($('#inW').value);
+  const h = Number($('#inH').value);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) { setStatus('宽高要填正整数'); return; }
   if (await call(() => editor.resizeTo(w, h), '改尺寸失败')) afterOp('尺寸已改为 ' + w + ' × ' + h);
 });
 $('#btnCropMode').addEventListener('click', () => enterSelectMode('crop'));
@@ -2549,8 +2606,9 @@ function renderTextList() {
     const del = document.createElement('button');
     del.textContent = '删除';
     del.addEventListener('click', () => {
+      editor.beginOp('删除文字');
       texts = texts.filter(x => x.id !== t.id);
-      syncTexts(); renderTextList();
+      syncTexts(); renderTextList(); editor.endOp();
     });
     item.appendChild(span); item.appendChild(del);
     box.appendChild(item);
@@ -2564,12 +2622,13 @@ $('#btnAddText').addEventListener('click', () => {
   const size = Math.max(8, Math.min(400, parseInt($('#inTextSize').value, 10) || 48));
   scratchCtx.font = ( $('#chkTextBold').checked ? '700 ' : '400 ') + size + 'px sans-serif';
   const w = scratchCtx.measureText(txt).width;
+  editor.beginOp('新增文字');
   texts.push({
     id: ++textSeq, text: txt,
     x: Math.round((s.w - w) / 2), y: Math.round(s.h / 2 - size / 2),
     size: size, color: $('#inTextColor').value, bold: $('#chkTextBold').checked
   });
-  syncTexts(); renderTextList();
+  syncTexts(); renderTextList(); editor.endOp();
   setStatus('文字已添加，在图片上拖动可改位置');
 });
 $('#btnCommitTexts').addEventListener('click', async () => {
@@ -2596,13 +2655,14 @@ $('#inQuality').addEventListener('input', () => {
   lastExport.quality = parseInt($('#inQuality').value, 10) / 100;
   scheduleQuickEstimate();
 });
-/* 画布（预览合成）里有没有透明像素：缩小采样扫 alpha，够判定默认格式用 */
+/* 全尺寸逐行分块检查，透明像素优先保留。 */
 function hasTransparency() {
   try {
-    const t = document.createElement('canvas'); t.width = 48; t.height = 48;
-    const x = t.getContext('2d'); x.drawImage(editorCanvas, 0, 0, 48, 48);
-    const d = x.getImageData(0, 0, 48, 48).data;
-    for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+    const c=editor.renderFullCanvas(), x=c.getContext('2d');
+    for(let y=0;y<c.height;y+=128) {
+      const d=x.getImageData(0,y,c.width,Math.min(128,c.height-y)).data;
+      for(let i=3;i<d.length;i+=4) if(d[i]<255) return true;
+    }
   } catch (e) { /* 忽略 */ }
   return false;
 }
@@ -2615,17 +2675,34 @@ function applyExportDefault() {
   syncQualityRow();
   scheduleQuickEstimate();
 }
-/* 导出栏旁的体积预估：按当前格式/质量真实编码一次，并与原图体积对照 */
+/* 导出栏旁的体积预估：按当前格式/质量编码缩略图并估算，并与原图体积对照 */
 let qeTimer = null;
-function scheduleQuickEstimate() { clearTimeout(qeTimer); qeTimer = setTimeout(quickEstimate, 500); }
+let quickGeneration=0, detailGeneration=0;
+function estimatePreview(format,quality,size){
+  return new Promise((resolve,reject)=>{
+    const source=editorCanvas, scale=Math.min(1,512/Math.max(source.width,source.height));
+    const c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(source.width*scale));c.height=Math.max(1,Math.round(source.height*scale));
+    const ctx=c.getContext('2d');
+    if(format==='jpeg'){ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);}
+    ctx.drawImage(source,0,0,c.width,c.height);
+    c.toBlob(b=>{
+      if(!b || b.type!=='image/'+format) return reject(Error('格式不可用'));
+      resolve({size:Math.round(b.size*size.w*size.h/c.width/c.height)});
+    },'image/'+format,quality);
+  });
+}
+function scheduleQuickEstimate() { quickGeneration++; clearTimeout(qeTimer); qeTimer = setTimeout(quickEstimate, 500); }
 async function quickEstimate() {
+  const gen=++quickGeneration;
   const el = $('#quickEst');
   if (!el) return;
   if (!editor || !hasImg()) { el.textContent = ''; return; }
   try {
-    const blob = await editor.exportBlob({ format: lastExport.format, quality: lastExport.quality });
+    const blob = await estimatePreview(lastExport.format,lastExport.quality,imgSize());
+    if(gen!==quickGeneration)return;
     el.textContent = '约 ' + fmtBytes(blob.size) + (sourceBytes ? '（原图 ' + fmtBytes(sourceBytes) + '）' : '');
-  } catch (e) { el.textContent = ''; }
+  } catch (e) { if(gen===quickGeneration) el.textContent = ''; }
 }
 try { editor.on('state', scheduleQuickEstimate); } catch (e) { /* 忽略 */ }
 syncQualityRow();
@@ -2643,7 +2720,6 @@ async function doExport(format, quality, opts) {
   catch (e) { $('#busy').hidden = true; setStatus('导出失败：' + (e && e.message ? e.message : '未知错误')); return; }
   $('#busy').hidden = true;
   if (!blob) { setStatus('导出失败：没有生成文件'); return; }
-  exportedCounter = changeCounter;
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
   let name = 'meowtu-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' +
@@ -2659,7 +2735,7 @@ async function doExport(format, quality, opts) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  setStatus('已导出 ' + name);
+  setStatus('已请求下载 ' + name);
 }
 $('#btnExport').addEventListener('click', () => {
   lastExport.format = $('#selFormat').value;
@@ -2669,25 +2745,43 @@ $('#btnExport').addEventListener('click', () => {
 $('#btnSave').addEventListener('click', () => doExport(lastExport.format, lastExport.quality));
 
 /* ---------------- 保存工程（.meowtu：完整图层文档 JSON 下载） ---------------- */
-function saveProject() {
+function serializeProject(proj){
+  if(location.protocol==='file:'||!window.Worker)return Promise.resolve(JSON.stringify(proj));
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('js/project-worker.js');
+    worker.onmessage=e=>{worker.terminate();resolve(e.data);};
+    worker.onerror=e=>{worker.terminate();reject(Error(e.message));};
+    worker.postMessage(proj);
+  });
+}
+async function saveProject() {
   if (!editor) { setStatus('编辑引擎未就绪'); return; }
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
-  const proj = editor.exportProject();
+  const saved = changeCounter, version=docVersion;
+  let proj;
+  try { proj = await editor.exportProjectAsync(); }
+  catch(e){setStatus('工程保存失败：'+e.message);return;}
   if (!proj) { setStatus('保存工程失败'); return; }
-  const json = JSON.stringify(proj);
+  let json;
+  try { json=await serializeProject(proj); } catch(e){setStatus('工程编码失败：'+e.message);return;}
+  const payload=new Blob([json],{type:'application/json'});
+  if(payload.size>128*1024*1024 || proj.layers.length>128 || proj.layers.length*proj.docW*proj.docH>96000000){
+    setStatus('工程超出可重新打开的容量，请先减少图层或缩小尺寸');return;
+  }
   const name = expDefaultName() + '.meowtu';
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  a.href = URL.createObjectURL(payload);
   a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  if(version===docVersion) exportedCounter = saved;
   // 大图防呆：估算体积过大只提示、不阻断
-  if (json.length > 80 * 1024 * 1024) {
-    setStatus('工程文件较大（约 ' + (json.length / 1048576).toFixed(0) + ' MB），已保存为 ' + name);
+  if (payload.size > 80 * 1024 * 1024) {
+    setStatus('工程文件较大（约 ' + (payload.size / 1048576).toFixed(0) + ' MB），已请求下载 ' + name);
   } else {
-    setStatus('已保存工程 ' + name);
+    setStatus('已请求下载工程 ' + name);
   }
 }
 $('#btnSaveProject').addEventListener('click', saveProject);
@@ -2707,6 +2801,9 @@ function fileToCanvas(file) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
+      if(img.naturalWidth>16384 || img.naturalHeight>16384 || img.naturalWidth*img.naturalHeight>32000000){
+        URL.revokeObjectURL(url); reject(Error('图片尺寸过大'));return;
+      }
       const c = document.createElement('canvas');
       c.width = img.naturalWidth; c.height = img.naturalHeight;
       c.getContext('2d').drawImage(img, 0, 0);
@@ -2733,7 +2830,7 @@ $('#btnRecipeSave').addEventListener('click', () => {
   const name = expDefaultName() + '.meowtu-recipe';
   downloadBlob(new Blob([JSON.stringify(recipe)], { type: 'application/json' }), name);
   const maskN = recipe.layers.filter(l => l.mask).length;
-  setStatus('已保存配方 ' + name + '（共 ' + recipe.layers.length + ' 层状态' + (maskN ? '，含 ' + maskN + ' 个蒙版' : '') + '）');
+  setStatus('已请求下载配方 ' + name + '（共 ' + recipe.layers.length + ' 层状态' + (maskN ? '，含 ' + maskN + ' 个蒙版' : '') + '）');
 });
 let recipeInputMode = 'apply';   // 'apply' 套到当前图 | 'batch' 先收配方再选图
 let batchRecipe = null;
@@ -2782,25 +2879,51 @@ $('#batchInput').addEventListener('change', async e => {
   const files = Array.from(e.target.files || []);
   e.target.value = '';
   if (!files.length || !batchRecipe) return;
-  let done = 0;
-  for (const f of files) {
-    setStatus('批量处理中 ' + (done + 1) + '/' + files.length + '：' + f.name);
+  await runBatch(files);
+});
+let batchBusy=false, batchStop=false;
+async function runBatch(files,recipe=batchRecipe,retryMode=false) {
+  if(batchBusy)return;
+  batchBusy=true;batchStop=false;
+  const failed=[], panel=$('#batchResult');
+  if(!retryMode){
+    panel.querySelectorAll('a').forEach(a=>URL.revokeObjectURL(a.href));panel.replaceChildren();
+  }
+  $('#batchStop').hidden=false;
+  let done=0, processed=0;
+  for(const f of files){
+    if(batchStop)break;
+    processed++;
+    setStatus('批量处理中 ' + processed + '/' + files.length + '：' + f.name);
     try {
       const cv = await fileToCanvas(f);
       const ed2 = window.MT.createEditor(document.createElement('canvas'));
       ed2.loadCanvas(cv);
-      await ed2.applyRecipe(batchRecipe);
+      await ed2.applyRecipe(recipe);
       const blob = await ed2.exportBlob({ format: 'png' });
-      downloadBlob(blob, f.name.replace(/\.[^.]+$/, '') + '-recipe.png');
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(blob);
+      link.download=f.name.replace(/\.[^.]+$/, '')+'-recipe.png';
+      link.textContent='下载 '+link.download;
+      panel.append(link,document.createElement('br'));
+      link.click();
       done++;
-    } catch (err) { /* 单张失败不中断其余 */ }
-    await new Promise(r => setTimeout(r, 120));
+    } catch(err){
+      failed.push(f); panel.append(document.createTextNode(f.name+'：'+err.message),document.createElement('br'));
+    }
+    await new Promise(r=>setTimeout(r,120));
   }
-  setStatus(done ? '批量完成：已导出 ' + done + ' 张（文件名带 -recipe 后缀）' : '批量失败：一张都没处理成功');
-});
+  batchBusy=false; $('#batchStop').hidden=true;
+  if(failed.length){
+    const retry=document.createElement('button');retry.textContent='重试失败项';
+    retry.onclick=()=>{retry.remove();runBatch(failed,recipe,true);};panel.append(retry);
+  }
+  setStatus((batchStop?'已停止':'批量完成')+'，处理 '+processed+'/'+files.length+'，成功 '+done+'，失败 '+failed.length+'。若下载被拦截，请点列表下载');
+}
+$('#batchStop').onclick=()=>{batchStop=true;};
 
-/* ---------------- 导出对话框（构成参考 PhotoCraft Export As：格式/质量/
-   尺寸（比例或指定宽度）/文件名/体积预估；预估按当前设置真实编码一次，
+/* ---------------- 导出对话框/* ---------------- 导出对话框（构成参考 PhotoCraft Export As：格式/质量/
+   尺寸（比例或指定宽度）/文件名/体积预估；预估按当前设置编码缩略图，
    设置变化防抖重估。对话框导出会更新 lastExport，Ctrl+S 快速保存随之走） ---------------- */
 let expTimer = null;
 function expTargetSize() {
@@ -2808,33 +2931,37 @@ function expTargetSize() {
   if (!s) return null;
   const mode = $('#expScale').value;
   if (mode === 'width') {
-    const w = Math.max(1, parseInt($('#expWidth').value, 10) || s.w);
+    const w=Number($('#expWidth').value);
     return { w: w, h: Math.max(1, Math.round(s.h * w / s.w)) };
   }
   const f = parseFloat(mode) || 1;
   return { w: Math.max(1, Math.round(s.w * f)), h: Math.max(1, Math.round(s.h * f)) };
 }
+function validSize(t){return t && [t.w,t.h].every(n=>Number.isSafeInteger(n)&&n>0&&n<=16384)&&t.w*t.h<=32000000;}
 function expSyncRows() {
   $('#expQualityRow').style.display = $('#expFormat').value === 'png' ? 'none' : 'flex';
   $('#expWidthRow').hidden = $('#expScale').value !== 'width';
   const t = expTargetSize();
-  $('#expSizeInfo').textContent = t ? '输出尺寸：' + t.w + ' × ' + t.h : '';
+  $('#expSizeInfo').textContent = validSize(t) ? '输出尺寸：' + t.w + ' × ' + t.h : '请用正整数，最长边 16384，最多 3200 万像素';
 }
 async function expEstimate() {
+  const gen=++detailGeneration;
   const el = $('#expEstimate');
   if (!hasImg() || !editor) { el.textContent = '预估体积：—'; return; }
   const format = $('#expFormat').value;
   const quality = parseInt($('#expQuality').value, 10) / 100;
   const t = expTargetSize();
+  if(!validSize(t)){el.textContent='尺寸无效';return;}
   el.textContent = '预估体积：计算中…';
   try {
-    const blob = await editor.exportBlob({ format: format, quality: quality, scaleTo: t });
+    const blob = await estimatePreview(format,quality,t);
+    if(gen!==detailGeneration)return;
     if ($('#exportDlg').hidden) return;
     el.textContent = '预估体积：约 ' + (blob.size >= 1048576
       ? (blob.size / 1048576).toFixed(2) + ' MB' : (blob.size / 1024).toFixed(1) + ' KB');
-  } catch (e) { el.textContent = '预估体积：计算失败'; }
+  } catch (e) { if(gen===detailGeneration) el.textContent = '预估体积：计算失败'; }
 }
-function expSchedule() { clearTimeout(expTimer); expTimer = setTimeout(expEstimate, 250); }
+function expSchedule() { detailGeneration++; clearTimeout(expTimer); expTimer = setTimeout(expEstimate, 250); }
 function expDefaultName() {
   const d = new Date();
   const pad = n => String(n).padStart(2, '0');
@@ -2866,6 +2993,7 @@ $('#expOk').addEventListener('click', () => {
   const format = $('#expFormat').value;
   const quality = parseInt($('#expQuality').value, 10) / 100;
   const t = expTargetSize();
+  if(!validSize(t)){expSyncRows();return;}
   const name = $('#expName').value;
   lastExport.format = format;
   lastExport.quality = quality;
@@ -2878,13 +3006,18 @@ $('#expOk').addEventListener('click', () => {
 /* ---------------- 对比：按住看原图 ---------------- */
 const compareView = $('#compareView');
 function showCompare() {
-  if (!origURL || !hasImg()) return;
+  if(!hasImg())return;
+  const original=editor.getOriginal();
+  if(!original)return;
   const cr = editorCanvas.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
   compareView.style.left = ((cr.left - wr.left) / view.s) + 'px';
   compareView.style.top = ((cr.top - wr.top) / view.s) + 'px';
   compareView.style.width = (cr.width / view.s) + 'px';
   compareView.style.height = (cr.height / view.s) + 'px';
-  if (compareView.getAttribute('src') !== origURL) compareView.src = origURL;
+  const ratio=Math.min(1,1600/Math.max(original.width,original.height));
+  compareView.width=Math.max(1,Math.round(original.width*ratio));
+  compareView.height=Math.max(1,Math.round(original.height*ratio));
+  compareView.getContext('2d').drawImage(original,0,0,compareView.width,compareView.height);
   compareView.classList.add('on');
 }
 function hideCompare() { compareView.classList.remove('on'); }
@@ -2894,7 +3027,9 @@ $('#btnCompare').addEventListener('pointerdown', e => { e.preventDefault(); show
 /* ---------------- 快捷键 ---------------- */
 document.addEventListener('keydown', e => {
   const tag = (e.target && e.target.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+  if (!(e.ctrlKey || e.metaKey) || !['o','s'].includes(e.key.toLowerCase())) {
+    if (['INPUT','TEXTAREA','SELECT'].includes(tag)||e.target?.isContentEditable) return;
+  }
   const mod = e.ctrlKey || e.metaKey;
   if (!mod) return;
   const k = e.key.toLowerCase();
@@ -2951,14 +3086,15 @@ if (editor) setStatus('就绪');
    ================================================================ */
 
 /* ---------- ① 展示样片：真实摄影（内嵌文件），载入走 editor.loadCanvas ---------- */
-async function loadSampleArt(id, skipConfirm) {
+function loadSampleArt(id, skipConfirm) { return openOne(()=>openSample(id,skipConfirm)); }
+async function openSample(id, skipConfirm) {
   if (!editor || !window.MTSamples) { setStatus('样片模块未就绪'); return false; }
   if (!skipConfirm && isDirty() && !await confirmDiscard()) { setStatus('已取消'); return false; }
   setStatus('正在打开样片…');
   let c = null;
   try { c = await window.MTSamples.load(); }
   catch (e) { setStatus('样片载入失败：' + (e && e.message ? e.message : '未知错误')); return false; }
-  if (!c) return false;
+  if (!c) {setStatus('样片载入失败');return false;}
   // 每次给引擎一份拷贝，样片缓存不被编辑污染
   const copy = document.createElement('canvas');
   copy.width = c.width; copy.height = c.height;
@@ -2969,8 +3105,7 @@ async function loadSampleArt(id, skipConfirm) {
     const meta = window.MTSamples.list.find(s => s.id === id) || window.MTSamples.list[0];
     setStatus('已载入样片：' + (meta ? meta.name : id) + (meta && meta.credit ? '（' + meta.credit + '）' : ''));
     exitSelectMode();
-    snapshotFromCanvas();
-    exportedCounter = changeCounter;
+    docVersion++; lastCutSource=null; exportedCounter = changeCounter;
     syncUIFromEngine();
     refresh();
     applyExportDefault();
@@ -3023,28 +3158,25 @@ async function loadSampleArt(id, skipConfirm) {
   });
 })();
 
-/* ---------- ② 对比滑杆：左 = 原图（origURL 快照），右 = 当前效果 ----------
+/* ---------- ② 对比滑杆：左 = 原图（文档原图），右 = 当前效果 ----------
    compareCanvas 只在分界线左侧画原图、其余透明，底下的 editorCanvas 就是效果图；
    重绘时机：引擎 state 事件 / 拖动 / 开关 / 窗口尺寸变化。与「按住对比」互不影响。 */
 const cmpCv = $('#compareCanvas'), cmpCtx = cmpCv.getContext('2d'), cmpBar = $('#compareBar');
-let cmpOn = false, cmpPos = 0.5, cmpImg = null, cmpImgURL = null;
+let cmpOn = false, cmpPos = 0.5;
 function drawCompare() {
   if (!cmpOn) return;
   const w = editorCanvas.width, h = editorCanvas.height;
-  if (!w || !h || !origURL) return;
-  if (cmpImgURL !== origURL) {
-    cmpImgURL = origURL; cmpImg = null;
-    const im = new Image();
-    im.onload = () => { if (cmpImgURL === origURL) { cmpImg = im; drawCompare(); } };
-    im.src = origURL;
-  }
+  const cmpImg=editor.getOriginal();
+  if(!w||!h||!cmpImg)return;
   if (cmpCv.width !== w || cmpCv.height !== h) { cmpCv.width = w; cmpCv.height = h; }
   cmpCtx.clearRect(0, 0, w, h);
   if (cmpImg) {
     const px = Math.round(w * cmpPos);
     cmpCtx.save();
     cmpCtx.beginPath(); cmpCtx.rect(0, 0, px, h); cmpCtx.clip();
-    cmpCtx.drawImage(cmpImg, 0, 0, w, h);
+    cmpCtx.fillStyle='#eee';cmpCtx.fillRect(0,0,w,h);
+    const scale=Math.min(w/cmpImg.width,h/cmpImg.height), iw=cmpImg.width*scale, ih=cmpImg.height*scale;
+    cmpCtx.drawImage(cmpImg,(w-iw)/2,(h-ih)/2,iw,ih);
     cmpCtx.restore();
   }
   cmpBar.style.left = (cmpPos * 100) + '%';
@@ -3115,3 +3247,64 @@ window.MTSampleArt = { load: loadSampleArt };
   window.addEventListener('resize', update);
   setTimeout(update, 100);
 })();
+
+
+const keyActivate=e=>e.key==='Enter'||e.key===' ';
+$('#dropzone').addEventListener('keydown',e=>{
+  if(e.target===e.currentTarget && keyActivate(e)){e.preventDefault();fileInput.click();}
+});
+$('#btnCompare').addEventListener('keydown',e=>{
+  if(keyActivate(e)){e.preventDefault();showCompare();}
+});
+$('#btnCompare').addEventListener('keyup',e=>{if(keyActivate(e))hideCompare();});
+$('#btnCompare').addEventListener('blur',hideCompare);
+window.addEventListener('blur',hideCompare);
+const tabButtons=$$('.tab');
+tabButtons.forEach((tab,i)=>{
+  const name=tab.dataset.tab, page=$('.page[data-page="'+name+'"]');
+  tab.id=tab.id||'tab-'+name;
+  tab.setAttribute('role','tab');
+  tab.setAttribute('aria-selected',String(name===currentTab));
+  tab.tabIndex=name===currentTab?0:-1;
+  if(page){
+    page.id=page.id||'page-'+name;
+    page.setAttribute('role','tabpanel');page.setAttribute('aria-labelledby',tab.id);
+    tab.setAttribute('aria-controls',page.id);
+  }
+  tab.addEventListener('keydown',e=>{
+    const n=tabButtons.length;
+    const j={Home:0,End:n-1,ArrowRight:(i+1)%n,ArrowLeft:(i+n-1)%n}[e.key];
+    if(j==null)return;
+    e.preventDefault();tabButtons[j].click();tabButtons[j].focus();
+  });
+});
+for(const [id,cancel] of Object.entries({filterDlg:'fdCancel',styleDlg:'sdCancel',confirmDlg:'cfCancel',exportDlg:'expCancel'})){
+  const dialog=$('#'+id);
+  let previous;
+  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
+  const title=dialog.querySelector('.cf-title');
+  title.id=title.id||id+'Title';dialog.setAttribute('aria-labelledby',title.id);
+  const focusables=()=>Array.from(dialog.querySelectorAll('button,input,select,textarea,[tabindex="0"]')).filter(el=>!el.disabled&&el.getClientRects().length);
+  new MutationObserver(()=>{
+    $('#app').inert=!!document.querySelector('[role=dialog]:not([hidden])');
+    if(dialog.hidden){previous?.focus();return;}
+    previous=document.activeElement; (focusables()[0]||$('#'+cancel)).focus();
+  }).observe(dialog,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('keydown',e=>{
+    if(dialog.hidden)return;
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();$('#'+cancel).click();return;}
+    if(e.key==='Tab'){
+      const list=focusables(),i=list.indexOf(document.activeElement);
+      e.preventDefault();list[(i+(e.shiftKey?-1:1)+list.length)%list.length]?.focus();
+    }
+    if(e.ctrlKey||e.metaKey){if(['s','o'].includes(e.key.toLowerCase()))e.preventDefault();e.stopPropagation();}
+  },true);
+}
+$('#proof').onclick=()=>{
+  if(!hasImg()){setStatus('请先打开图片');return;}
+  const dialog=$('#proofDlg'),c=editor.renderFullCanvas();
+  c.setAttribute('aria-label','全分辨率合成校样');
+  dialog.querySelector('div').replaceChildren(c);
+  dialog.showModal();
+};
+$('#proofDlg').onclose=()=>$('#proofDlg div').replaceChildren();

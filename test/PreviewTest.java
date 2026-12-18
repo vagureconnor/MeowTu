@@ -49,6 +49,10 @@ public class PreviewTest {
         BufferedImage sheet = new CompareShow(original, edited).comparisonSheet();
         equal(original, sheet.getSubimage(16, 56, original.getWidth(), original.getHeight()));
         equal(edited, sheet.getSubimage(32+original.getWidth(), 56, edited.getWidth(), edited.getHeight()));
+        BufferedImage strip = new BufferedImage(2400, 1, BufferedImage.TYPE_INT_RGB);
+        BufferedImage tall = new BufferedImage(1, 2400, BufferedImage.TYPE_INT_RGB);
+        BufferedImage mixed = new CompareShow(strip, tall).comparisonSheet();
+        if (mixed.getWidth() != 2544 || mixed.getHeight() != 2472) throw new AssertionError("sheet bounds");
         System.out.println("PREVIEW_TEST_PASS");
     }
 }

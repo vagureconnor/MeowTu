@@ -15,6 +15,7 @@ final class CompareShow extends JPanel {
     private final Timer timer = new Timer(25, e -> advance());
     private double phase = Math.PI / 2;
     private long last;
+    private int seconds = 8;
     private final Rectangle bounds = new Rectangle();
 
     CompareShow(BufferedImage before, BufferedImage after) { this(before, after, null); }
@@ -48,11 +49,18 @@ final class CompareShow extends JPanel {
         close.addActionListener(e -> dialog.dispose());
         bar.add(new JLabel(note == null ? "原图    /    编辑后" : note));
         bar.add(play);
+        JButton speed = new JButton("8 秒 / 轮");
+        speed.setFocusable(false);
+        speed.addActionListener(e -> {
+            seconds = seconds == 8 ? 12 : seconds == 12 ? 4 : 8;
+            speed.setText(seconds + " 秒 / 轮");
+        });
+        bar.add(speed);
         JButton save = new JButton("保存对比图");
         save.addActionListener(e -> export());
         save.setFocusable(false);
         bar.add(save);
-        if (owner.getWidth() > 740) bar.add(new JLabel("拖动画面分割线   ·   空格暂停或继续"));
+        if (owner.getWidth() > 1100 && note == null) bar.add(new JLabel("拖动画面分割线   ·   空格暂停或继续"));
         bar.add(close);
         dialog.add(bar, BorderLayout.SOUTH);
         dialog.getRootPane().registerKeyboardAction(e -> dialog.dispose(),
@@ -71,8 +79,7 @@ final class CompareShow extends JPanel {
     /** 保存两幅完整预览，独立于当前分割线的位置。 */
     BufferedImage comparisonSheet() {
         int h = Math.max(before.getHeight(), after.getHeight());
-        int bw = (int) Math.round(before.getWidth() * (double) h / before.getHeight());
-        int aw = (int) Math.round(after.getWidth() * (double) h / after.getHeight());
+        int bw = Math.max(96, before.getWidth()), aw = Math.max(96, after.getWidth());
         BufferedImage out = new BufferedImage(bw + aw + 48, h + 72, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = out.createGraphics();
         g.setColor(FlatTheme.CANVAS);
@@ -84,8 +91,8 @@ final class CompareShow extends JPanel {
         g.drawString("原图", 16, 36);
         g.setColor(FlatTheme.ACCENT);
         g.drawString("编辑后", bw+32, 36);
-        g.drawImage(before,16,56,bw,h,null);
-        g.drawImage(after,bw+32,56,aw,h,null);
+        g.drawImage(before,16+(bw-before.getWidth())/2,56+(h-before.getHeight())/2,null);
+        g.drawImage(after,bw+32+(aw-after.getWidth())/2,56+(h-after.getHeight())/2,null);
         g.dispose();
         return out;
     }
@@ -118,7 +125,7 @@ final class CompareShow extends JPanel {
 
     private void advance() {
         long now = System.nanoTime();
-        phase += (now - last) * Math.PI / 4e9;
+        phase += (now - last) * 2 * Math.PI / (seconds * 1e9);
         last = now;
         repaint();
     }

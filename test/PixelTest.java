@@ -281,7 +281,7 @@ public class PixelTest {
 
         // ---- 导出：GIF 透明保留 / jpeg tif 归一 / webp 不假支持 ----
         {
-            File dir = new File("/tmp/meowtu-pixel");
+            File dir = java.nio.file.Files.createTempDirectory("meowtu-pixel").toFile();
             dir.mkdirs();
             BufferedImage img = new BufferedImage(20, 20, BufferedImage.TYPE_INT_ARGB);
             Graphics2D g = img.createGraphics();

@@ -68,12 +68,13 @@
   function identity(n) { return generate(n || 2, function (r, gg, b) { return [r, gg, b]; }); }
 
   var tableCache = {};   // 预设 id → 表
-  var cubeCache = {};    // 自定义 cube 文本 → 表（解析失败缓存 null，避免反复解析坏文件）
+  var cubeCache = Object.create(null);    // 自定义 cube 文本 → 表（解析失败缓存 null，避免反复解析坏文件）
   function resolve(state) {
     if (!state || !state.id) return null;
     if (state.id === 'custom') {
       if (typeof state.cube !== 'string' || !state.cube) return null;
       if (!(state.cube in cubeCache)) {
+        if (Object.keys(cubeCache).length>=4) cubeCache=Object.create(null);
         try { cubeCache[state.cube] = parseCube(state.cube); } catch (e) { cubeCache[state.cube] = null; }
       }
       return cubeCache[state.cube];
@@ -141,6 +142,7 @@
   function parseCube(text) {
     function bad(msg) { throw new Error('LUT 文件无效：' + msg); }
     if (typeof text !== 'string' || !text.trim()) bad('文件是空的');
+    if(text.length>16777216) bad('文件超过 16 MiB');
     var size = 0, title = '', rows = [];
     var lines = text.split(/\r\n|\r|\n/);
     for (var li = 0; li < lines.length; li++) {
@@ -151,12 +153,16 @@
       var rest = sp < 0 ? '' : line.slice(sp).trim();
       if (head === 'TITLE') { title = rest.replace(/^"|"$/g, ''); continue; }
       if (head === 'LUT_3D_SIZE') {
-        size = parseInt(rest, 10);
+        if (size || !/^\d+$/.test(rest)) bad('尺寸应为唯一整数'); size = Number(rest);
         if (!(size >= 2 && size <= 256)) bad('LUT_3D_SIZE 应为 2..256，实际是「' + rest + '」');
         continue;
       }
       if (head === 'LUT_1D_SIZE') bad('只支持 3D LUT（文件里是 1D）');
-      if (head === 'LUT_1D_INPUT_RANGE' || head === 'LUT_3D_INPUT_RANGE') continue;
+      if (head === 'LUT_1D_INPUT_RANGE' || head === 'LUT_3D_INPUT_RANGE') {
+        const range=rest.split(/\s+/).map(Number);
+        if(range.length!==2 || range[0]!==0 || range[1]!==1) bad('仅支持输入范围 0..1');
+        continue;
+      }
       if (head === 'DOMAIN_MIN' || head === 'DOMAIN_MAX') {
         var dv = rest.split(/\s+/).map(Number);
         var want = head === 'DOMAIN_MIN' ? 0 : 1;
@@ -175,7 +181,7 @@
       if (parts.length !== 3) bad('第 ' + (i + 1) + ' 行数据不是三个数');
       for (var c = 0; c < 3; c++) {
         var v = Number(parts[c]);
-        if (!isFinite(v)) bad('第 ' + (i + 1) + ' 行有非数字');
+        if(v<0||v>1) bad('输出超出 0..1'); if (!isFinite(v)) bad('第 ' + (i + 1) + ' 行有非数字');
         data[i * 3 + c] = c01(v);
       }
     }
