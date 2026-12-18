@@ -31,9 +31,34 @@ public final class Formats {
             int n = in.read(head);
             if (n >= 2 && PpmCodec.isPnm(head)) return PpmCodec.read(f);
         }
-        BufferedImage img = ImageIO.read(f);
-        if (img == null) throw new IOException("无法识别的图片格式：" + f.getName());
-        return Img.copy(img);
+        try (var input = ImageIO.createImageInputStream(f)) {
+            return readImage(input);
+        }
+    }
+
+    public static void checkSize(long width, long height) throws IOException {
+        if (width < 1 || height < 1 || width > 16384 || height > 16384 || width * height > 32_000_000)
+            throw new IOException("图片最长边不得超过 16384，且最多 3200 万像素");
+    }
+
+    public static BufferedImage readImage(javax.imageio.stream.ImageInputStream input) throws IOException {
+        return readImage(input, null);
+    }
+
+    public static BufferedImage readImage(javax.imageio.stream.ImageInputStream input, String expectedFormat) throws IOException {
+        if (input == null) throw new IOException("无法读取图片");
+        var readers = ImageIO.getImageReaders(input);
+        if (!readers.hasNext()) throw new IOException("无法识别的图片格式");
+        var reader = readers.next();
+        try {
+            if (expectedFormat != null && !expectedFormat.equalsIgnoreCase(reader.getFormatName()))
+                throw new IOException("不支持的图像编码");
+            reader.setInput(input, true, true);
+            checkSize(reader.getWidth(0), reader.getHeight(0));
+            return Img.copy(reader.read(0));
+        } finally {
+            reader.dispose();
+        }
     }
 
     /**
@@ -43,6 +68,9 @@ public final class Formats {
      * @param scalePercent 导出缩放百分比 1..400
      */
     public static void save(File f, BufferedImage img, String format, float quality, int scalePercent) throws IOException {
+        long width = Math.max(1L, (long) img.getWidth() * scalePercent / 100);
+        long height = Math.max(1L, (long) img.getHeight() * scalePercent / 100);
+        checkSize(width, height);
         BufferedImage out = img;
         if (scalePercent != 100) {
             int w = Math.max(1, img.getWidth() * scalePercent / 100);
@@ -77,12 +105,18 @@ public final class Formats {
         return out;
     }
 
-    private static void writeJpeg(File f, BufferedImage img, float quality) throws IOException {
+    private static void writeJpeg(File file, BufferedImage img, float quality) throws IOException {
+        try (ImageOutputStream output = ImageIO.createImageOutputStream(file)) {
+            writeJpeg(output, img, quality);
+        }
+    }
+
+    private static void writeJpeg(ImageOutputStream output, BufferedImage img, float quality) throws IOException {
         Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("jpg");
         if (!it.hasNext()) throw new IOException("无 JPEG 写出器");
         ImageWriter writer = it.next();
-        try (ImageOutputStream ios = ImageIO.createImageOutputStream(f)) {
-            writer.setOutput(ios);
+        try {
+            writer.setOutput(output);
             ImageWriteParam param = writer.getDefaultWriteParam();
             param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
             param.setCompressionQuality(Math.max(0.05f, Math.min(1f, quality)));
@@ -90,6 +124,18 @@ public final class Formats {
         } finally {
             writer.dispose();
         }
+    }
+
+    public static long encodedSize(BufferedImage img, String format, float quality) throws IOException {
+        var bytes = new java.io.ByteArrayOutputStream();
+        if ("jpg".equals(format)) {
+            try (var output = new javax.imageio.stream.MemoryCacheImageOutputStream(bytes)) {
+                writeJpeg(output, flattenForJpeg(img), quality);
+            }
+        } else if (!ImageIO.write(img, format, bytes)) {
+            throw new IOException("当前环境不支持写出 " + format);
+        }
+        return bytes.size();
     }
 
     /** 扩展名归一：jpeg->jpg、tif->tiff，其余小写原样。 */

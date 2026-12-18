@@ -83,45 +83,51 @@
     const strength = o.strength == null ? 0.5 : clamp01(o.strength);
     const step = stepLen(o.size || 20, o.spacing == null ? 0.1 : o.spacing);
     const sel = o.sel || null;
-    let data = null, W = 0, H = 0;
+    const tileSide = 128;
+    const tiles = new Map();
+    const changedTiles = new Set();
+    let surface, canvasContext, W = 0, H = 0;
     let last = null, remaining = step;
     const dirty = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-    const markDirty = (x0, y0, x1, y1) => {
-      if (x0 < dirty.x0) dirty.x0 = x0; if (y0 < dirty.y0) dirty.y0 = y0;
-      if (x1 > dirty.x1) dirty.x1 = x1; if (y1 > dirty.y1) dirty.y1 = y1;
+    const markDirty = (x0,y0,x1,y1) => {
+      dirty.x0=Math.min(dirty.x0,x0); dirty.y0=Math.min(dirty.y0,y0);
+      dirty.x1=Math.max(dirty.x1,x1); dirty.y1=Math.max(dirty.y1,y1);
     };
-    const selAt = (x, y) => sel ? sel[y * W + x] / 255 : 1;
+    const selAt = (x,y) => sel ? sel[y*W+x]/255 : 1;
 
-    /* 覆盖累积缓冲（按包围盒生长）+ 笔前像素快照：合成恒从快照重算，
-       与 PhotoCraft「私有笔触层累积覆盖、再整笔合成到笔前像素」同义。 */
-    let cov = null, orig = null, bx = 0, by = 0, bw = 0, bh = 0;
-    function growCov(x0, y0, x1, y1) {
-      if (cov && x0 >= bx && y0 >= by && x1 <= bx + bw && y1 <= by + bh) return;
-      x0=Math.max(0,Math.floor(x0/128)*128); y0=Math.max(0,Math.floor(y0/128)*128);
-      x1=Math.min(W,Math.ceil(x1/128)*128); y1=Math.min(H,Math.ceil(y1/128)*128);
-      const nx = cov ? Math.min(bx, x0) : x0, ny = cov ? Math.min(by, y0) : y0;
-      const nw = (cov ? Math.max(bx + bw, x1) : x1) - nx, nh = (cov ? Math.max(by + bh, y1) : y1) - ny;
-      if(o.readRegion) o.readRegion(nx,ny,nw,nh);
-      const nc = new Float32Array(nw * nh), no = new Uint8ClampedArray(nw * nh * 4);
-      // 新区域的快照取自当前 data（尚未被本笔写过，仍是笔前像素）
-      for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
-        const si = ((ny + y) * W + (nx + x)) * 4, di = (y * nw + x) * 4;
-        no[di] = data[si]; no[di + 1] = data[si + 1]; no[di + 2] = data[si + 2]; no[di + 3] = data[si + 3];
+    function tileAt(x,y) {
+      const left = Math.floor(x/tileSide)*tileSide, top = Math.floor(y/tileSide)*tileSide;
+      const key = top*W+left;
+      let tile = tiles.get(key);
+      if (!tile) {
+        const w = Math.min(tileSide,W-left), h = Math.min(tileSide,H-top);
+        const img = canvasContext ? canvasContext.getImageData(left,top,w,h) : surface;
+        tile = {
+          left, top, w, h, img, data: img.data,
+          original: kind === 'smudge' ? null : new Uint8ClampedArray(w*h*4),
+          coverage: kind === 'smudge' ? null : new Float32Array(w*h)
+        };
+        tiles.set(key,tile);
       }
-      if (cov) for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-        const si = (y * bw + x), di = ((by - ny + y) * nw + (bx - nx + x));
-        nc[di] = cov[si];
-        const s4 = si * 4, d4 = di * 4;
-        no[d4] = orig[s4]; no[d4 + 1] = orig[s4 + 1]; no[d4 + 2] = orig[s4 + 2]; no[d4 + 3] = orig[s4 + 3];
-      }
-      cov = nc; orig = no; bx = nx; by = ny; bw = nw; bh = nh;
+      return tile;
     }
-    // 从快照按覆盖 c 合成一个像素（k = c × opacity × 选区；render.rs composite / erase 口径）
-    function compositeAt(x, y) {
-      const ci = (y - by) * bw + (x - bx), si = ci * 4, di = (y * W + x) * 4;
-      const k = cov[ci] * opacity * selAt(x, y);
-      if (k <= 0) return;
-      const sr = orig[si], sg = orig[si + 1], sb = orig[si + 2], sa = orig[si + 3];
+
+    function pixelIndex(tile,x,y) {
+      return 4 * (canvasContext ? (y-tile.top)*tile.w+x-tile.left : y*W+x);
+    }
+
+    function compositeAt(tile, x, y, v, pressure) {
+      const ci = (y-tile.top)*tile.w+x-tile.left;
+      const di = pixelIndex(tile,x,y), si = ci*4;
+      const data = tile.data, orig = tile.original;
+      const previous = tile.coverage[ci];
+      const amount = opacity * selAt(x,y);
+      if (amount <= 0 || pressure <= 0) return;
+      if (previous === 0) orig.set(data.subarray(di,di+4),si);
+      tile.coverage[ci] = previous + v*pressure*(1-previous);
+      const k = tile.coverage[ci] * amount;
+      const sr = orig[si], sg = orig[si+1], sb = orig[si+2], sa = orig[si+3];
+      changedTiles.add(tile);
       if (kind === 'erase') { // px[a] *= 1 − k（RGB 不动）
         data[di] = sr; data[di + 1] = sg; data[di + 2] = sb;
         data[di + 3] = clamp255(sa * (1 - k));
@@ -144,18 +150,14 @@
       data[di + 2] = clamp255((col[2] * k + sb * da * (1 - k)) / oa);
       data[di + 3] = clamp255(oa * 255);
     }
-    function stampDab(cx, cy) {
+    function stampDab(cx, cy, pressure) {
       const x0 = Math.max(0, Math.floor(cx - prof.reach - 0.5)), x1 = Math.min(W - 1, Math.ceil(cx + prof.reach + 0.5));
       const y0 = Math.max(0, Math.floor(cy - prof.reach - 0.5)), y1 = Math.min(H - 1, Math.ceil(cy + prof.reach + 0.5));
       if (x1 < x0 || y1 < y0) return;
-      growCov(x0, y0, x1 + 1, y1 + 1);
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const v = dabCoverage(prof, Math.hypot(x + 0.5 - cx, y + 0.5 - cy)) * flow;
         if (v <= 0) continue;
-        const ci = (y - by) * bw + (x - bx);
-        const c = cov[ci];
-        cov[ci] = c + v * (1 - c); // ceil = 1（dab 不透明度上限，render.rs accumulate）
-        compositeAt(x, y);
+        compositeAt(tileAt(x,y),x,y,v,pressure);
       }
       markDirty(x0, y0, x1 + 1, y1 + 1);
     }
@@ -165,12 +167,12 @@
     const SIDE = 2 * SR + 1;
     let carry = null;
     const premultAt = (x, y, out, i) => {
-      const di = (y * W + x) * 4, a = data[di + 3] / 255;
+      const tile = tileAt(x,y), data = tile.data;
+      const di = pixelIndex(tile,x,y), a = data[di + 3] / 255;
       out[i] = data[di] / 255 * a; out[i + 1] = data[di + 1] / 255 * a; out[i + 2] = data[di + 2] / 255 * a; out[i + 3] = a;
     };
-    function smudgeDab(cxF, cyF) {
+    function smudgeDab(cxF, cyF, pressure) {
       const cx = Math.floor(cxF), cy = Math.floor(cyF);
-      if(o.readRegion) o.readRegion(cx-SR,cy-SR,SIDE,SIDE);
       if (!carry) { // 首 dab：从笔下像素拾色（钳制到画布内）
         carry = new Float32Array(SIDE * SIDE * 4);
         const one = [0, 0, 0, 0];
@@ -185,10 +187,12 @@
       const y0 = Math.max(0, Math.floor(cyF - prof.reach - 0.5)), y1 = Math.min(H - 1, Math.ceil(cyF + prof.reach + 0.5));
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
         const covv = dabCoverage(prof, Math.hypot(x + 0.5 - cxF, y + 0.5 - cyF));
-        const k = covv * strength * selAt(x, y);
+        const k = covv * strength * pressure * selAt(x, y);
         const qx = x - cx + SR, qy = y - cy + SR;
         if (k <= 0 || qx < 0 || qy < 0 || qx >= SIDE || qy >= SIDE) continue;
-        const qi = (qy * SIDE + qx) * 4, di = (y * W + x) * 4;
+        const tile = tileAt(x,y), data = tile.data;
+        const qi = (qy * SIDE + qx) * 4, di = pixelIndex(tile,x,y);
+        changedTiles.add(tile);
         const ca = carry[qi + 3];
         const sr = ca > 1e-6 ? carry[qi] / ca : 0, sg = ca > 1e-6 ? carry[qi + 1] / ca : 0, sb = ca > 1e-6 ? carry[qi + 2] / ca : 0;
         const da = data[di + 3] / 255;
@@ -215,16 +219,28 @@
     const dab = kind === 'smudge' ? smudgeDab : stampDab;
     return {
       dirty,
-      attach(img) { data = img.data; W = img.width; H = img.height; },
-      start(x, y) { remaining=step; last = [x, y]; dab(x, y); },
-      move(x, y) {
-        if (!last) { this.start(x, y); return; }
-        const from = last;
-        const dx=x-from[0],dy=y-from[1],len=Math.hypot(dx,dy);
-        if(!len) return;
-        for(;remaining<=len;remaining+=step) dab(from[0]+dx*remaining/len,from[1]+dy*remaining/len);
-        remaining-=len;
-        last = [x, y];
+      attach(img) { surface=img; W=img.width; H=img.height; },
+      attachCanvas(ctx) { canvasContext=ctx; W=ctx.canvas.width; H=ctx.canvas.height; },
+      start(x,y,pressure=1) { remaining=step; last=[x,y,pressure]; dab(x,y,pressure); },
+      move(x,y,pressure=1) {
+        if (!last) { this.start(x,y,pressure); return; }
+        const [bx,by,bp]=last;
+        const dx=x-bx, dy=y-by, length=Math.hypot(dx,dy);
+        if (!length) return;
+        for (;remaining<=length;remaining+=step) {
+          const t=remaining/length;
+          dab(bx+dx*t,by+dy*t,bp+(pressure-bp)*t);
+        }
+        remaining-=length;
+        last=[x,y,pressure];
+      },
+      flush() {
+        if (!changedTiles.size) return false;
+        if (canvasContext) for (const tile of changedTiles)
+          canvasContext.putImageData(tile.img,tile.left,tile.top);
+        changedTiles.clear();
+        this.clearDirty();
+        return true;
       },
       clearDirty() { dirty.x0 = dirty.y0 = Infinity; dirty.x1 = dirty.y1 = -Infinity; },
     };
@@ -249,6 +265,7 @@
     opt = opt || {};
     const x = Math.min(x0, x1), y = Math.min(y0, y1), w = Math.abs(x1 - x0), h = Math.abs(y1 - y0);
     switch (kind) {
+      case 'roundRect': return {type:'roundRect', x,y,w,h,r:Math.min(w/2,h/2,opt.corner ?? 16)};
       case 'ellipse': return { type: 'ellipse', cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2 };
       case 'polygon': return { type: 'poly', pts: polygonPts(x, y, w, h, opt.sides || 6, 1) };
       case 'star': return { type: 'poly', pts: polygonPts(x, y, w, h, opt.points || 5, opt.ratio == null ? 0.4 : opt.ratio) };
@@ -259,7 +276,8 @@
   // 在 2D 上下文上描出形状路径（调用方决定 fill/stroke）
   function tracePath(ctx, geom) {
     ctx.beginPath();
-    if (geom.type === 'rect') ctx.rect(geom.x, geom.y, geom.w, geom.h);
+    if (geom.type === 'roundRect') ctx.roundRect(geom.x,geom.y,geom.w,geom.h,geom.r);
+    else if (geom.type === 'rect') ctx.rect(geom.x, geom.y, geom.w, geom.h);
     else if (geom.type === 'ellipse') ctx.ellipse(geom.cx, geom.cy, Math.max(0, geom.rx), Math.max(0, geom.ry), 0, 0, Math.PI * 2);
     else if (geom.type === 'line') { ctx.moveTo(geom.x0, geom.y0); ctx.lineTo(geom.x1, geom.y1); }
     else if (geom.type === 'poly' && geom.pts.length) {

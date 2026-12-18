@@ -7,6 +7,7 @@
 <link rel="icon" href="assets/logo.png">
 <link rel="apple-touch-icon" href="assets/logo.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="presets.css">
 </head>
 <body>
 <div id="app">
@@ -121,6 +122,7 @@
       <div id="busy" hidden>
         <div class="spinner"></div>
         <p id="busyText">处理中…</p>
+        <button id="cancelCutTask" type="button" class="mini-btn" hidden>取消抠图</button>
       </div>
 
       <button id="btnZoomReset" class="mini-btn" hidden>复位缩放</button>
@@ -234,6 +236,7 @@
         <!-- 抠图 -->
         <section class="page" data-page="cutout">
           <p class="desc">框住要保留的主体，工具会把框外的背景去掉，生成透明底图片。框要把主体完整包住、尽量贴边，结果更准。</p>
+          <label class="check-row"><input id="softBackgroundEdge" type="checkbox">换背景时柔化边缘</label>
           <button id="btnCutMode" class="block-btn primary">框选抠图</button>
           <p class="hint">进入后在图片上拖出选框，点「确认」开始抠图（大图会慢一点）。</p>
           <div class="group-title">一键换背景</div>
@@ -322,6 +325,7 @@
           <div class="group-title">画笔工具</div>
           <div class="btn-grid" id="brushTools"></div>
           <div id="brushSliders"></div>
+          <label class="check-row"><input id="brushPressure" type="checkbox">使用手写笔压力</label>
           <label class="field" id="brushColorField">颜色
             <input id="inBrushColor" type="color" value="#e53935">
           </label>
@@ -329,6 +333,7 @@
           <div class="group-title">形状</div>
           <div class="btn-grid" id="shapeTools"></div>
           <div id="shapeSliders"></div>
+          <label class="field">圆角半径 <input type="number" id="shapeCorner" min="0" max="500" value="16"></label>
           <label class="check-row"><input id="chkShapeFill" type="checkbox" checked> 填充</label>
           <label class="field">填充色
             <input id="inShapeFill" type="color" value="#4da3ff">
@@ -365,7 +370,11 @@
             <button id="btnRecipeSave" class="cell-btn">保存配方</button>
             <button id="btnRecipeApply" class="cell-btn">应用配方</button>
           </div>
-          <button id="batchStop" hidden>停止批处理</button><div id="batchResult"></div><button id="btnRecipeBatch" class="block-btn">批量套用配方到多张图</button>
+          <button id="batchStop" hidden>停止批处理</button><button id="batchPause" hidden>暂停</button><button id="batchClear">清空批量结果</button><button id="batchZip">打包下载 ZIP</button><label class="field">批量文件名
+            <select id="batchNaming"><option value="original">原名-recipe</option><option value="sequence">序号-原名</option><option value="date">日期-原名</option></select>
+          </label>
+          <p class="hint" id="batchNamingExample"></p>
+          <div id="batchResult"></div><button id="btnRecipeBatch" class="block-btn">批量套用配方到多张图</button>
           <p class="hint" id="recipeInfo">批量套用只支持单层配方；会逐张导出加了「-配方」后缀的 PNG。</p>
         </section>
       </div>
@@ -394,6 +403,7 @@
 
   <!-- ===== 状态栏 ===== -->
   <footer id="statusbar">
+    <button id="confirmProjectDownload" type="button" hidden>确认工程已下载</button>
     <span id="statusText" role="status" aria-live="polite">就绪</span>
     <span id="sizeInfo"></span>
   </footer>
@@ -491,5 +501,8 @@
 <script src="js/samples.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/app.js"></script>
+<script src="js/archive.js"></script>
+<script src="js/workspace.js"></script>
+<script src="js/presets.js"></script>
 </body>
 </html>

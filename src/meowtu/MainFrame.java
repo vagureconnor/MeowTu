@@ -28,6 +28,9 @@ public class MainFrame extends JFrame {
     private JButton compareBtn;
     private boolean rendering, pending, showAfterRender;
     private long revision;
+    private long editRevision;
+
+    long editRevision() { return editRevision; }
     private final JLabel progress = new JLabel();
     private final JButton showBtn = new JButton("对比演示  F8");
 
@@ -39,7 +42,7 @@ public class MainFrame extends JFrame {
     private final JButton redoBtn = new JButton("重做", FlatIcons.redo(16));
 
     private final Editor editor = new Editor();
-    private BufferedImage originalImage;
+    private boolean projectDirty;
     private String fileName = "";
 
     private AdjustPanel adjustPanel;
@@ -61,7 +64,12 @@ public class MainFrame extends JFrame {
 
     public MainFrame() {
         super("喵图 MeowTu");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent event) {
+                if (confirmDiscard()) dispose();
+            }
+        });
         Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
         portrait = screen.width <= 760 || screen.width < screen.height;
         if (portrait) {
@@ -126,7 +134,7 @@ public class MainFrame extends JFrame {
         file.add(item("导出配方…", null, e -> saveRecipe()));
         file.add(item("套用配方…", null, e -> applyRecipeFile()));
         file.addSeparator();
-        file.add(item("退出", null, e -> dispose()));
+        file.add(item("退出", null, e -> { if (confirmDiscard()) dispose(); }));
         JMenu edit = new JMenu("编辑");
         edit.add(item("撤销", "ctrl Z", e -> undo()));
         edit.add(item("重做", "ctrl Y", e -> redo()));
@@ -392,7 +400,10 @@ public class MainFrame extends JFrame {
     }
 
     public void checkpoint(String label) {
-        if (editor.checkpointAdjust(label)) updateHistoryButtons();
+        if (editor.checkpointAdjust(label)) {
+            markEdited();
+            updateHistoryButtons();
+        }
     }
 
     /** 通用提交：把结果图设为当前图并入撤销栈（待生效的调节/曲线/文字已包含在结果里，随之归零）。 */
@@ -404,7 +415,7 @@ public class MainFrame extends JFrame {
 
     /** 重新显示当前状态（标签页切换时调用：回到常驻状态的合成显示，滤镜是状态不会被切页清掉）。 */
     public void clearPreview() {
-        refreshView();
+        refreshDisplay();
     }
 
     public String activeFilter() { return editor.activeFilter(); }
@@ -483,6 +494,17 @@ public class MainFrame extends JFrame {
 
     /** 按引擎当前状态重画画布（管线合成图）+ 直方图 + 历史按钮 + 信息栏。滑杆/曲线拖动时高频调用。 */
     public void refreshView() {
+        markEdited();
+        refreshDisplay();
+    }
+
+    private void markEdited() {
+        if (!editor.hasImage()) return;
+        projectDirty = true;
+        editRevision++;
+    }
+
+    private void refreshDisplay() {
         if (!editor.hasImage()) {
             canvas.setImage(null);
             updateHistoryButtons();
@@ -495,7 +517,7 @@ public class MainFrame extends JFrame {
         }
         Dimension doc = editor.getSize();
         canvas.setCoordSize(doc.width, doc.height);
-        canvas.setOriginal(originalImage);
+        canvas.setOriginal(editor.original());
         updateHistoryButtons();
         updateInfo();
         if (tabs.getSelectedIndex() == TAB_FILTERS) filtersPanel.refreshThumbs(false);
@@ -546,7 +568,7 @@ public class MainFrame extends JFrame {
             return;
         }
         if (rendering) { showAfterRender = true; return; }
-        if (originalImage == null) { setStatus("没有原图可对比"); return; }
+        if (editor.original() == null) { setStatus("没有原图可对比"); return; }
         if (!editor.hasEdits()) {
             int choice = JOptionPane.showConfirmDialog(this,
                     "还没有做任何编辑，原图和当前图是一样的。\n先调几下再对比效果更明显。仍要打开对比吗？",
@@ -555,11 +577,11 @@ public class MainFrame extends JFrame {
         }
         // 用接近全分辨率的合成图对比（最长边 2400），不再拿 1100 预览图糊弄
         BufferedImage after = Img.downscale(editor.bakeCurrent(), 2400);
-        BufferedImage before = Img.downscale(originalImage, 2400);
+        BufferedImage before = Img.downscale(editor.original(), 2400);
         Dimension size = editor.getSize();
         String note = null;
-        if (size.width != originalImage.getWidth() || size.height != originalImage.getHeight()) {
-            note = "原图 " + originalImage.getWidth() + "×" + originalImage.getHeight()
+        if (size.width != editor.original().getWidth() || size.height != editor.original().getHeight()) {
+            note = "原图 " + editor.original().getWidth() + "×" + editor.original().getHeight()
                     + "  /  编辑后 " + size.width + "×" + size.height + "（尺寸不同，已等比适配）";
             setStatus("尺寸已变化，对比图已等比适配显示");
         }
@@ -575,6 +597,11 @@ public class MainFrame extends JFrame {
 
     /** 把引擎里的参数/曲线/文字/滤镜回填到各面板——撤销后滑杆数值、曲线点、文字、当前滤镜能原样回来靠这里。 */
     private void syncUIFromEngine() {
+        markEdited();
+        syncControls();
+    }
+
+    private void syncControls() {
         revision++;
         adjustPanel.syncFromParams(editor.params());
         curvesPanel.refreshFromEngine();
@@ -584,11 +611,11 @@ public class MainFrame extends JFrame {
         if (paintPanel != null) paintPanel.syncFromEngine();
         if (historyPanel != null) historyPanel.syncFromEngine();
         if (advPanel != null) advPanel.syncFromEngine();
-        refreshView();
+        refreshDisplay();
     }
 
     /** 活动层切换后：把新活动层的参数/曲线/滤镜等回填全部面板。 */
-    public void onActiveLayerChanged() { syncUIFromEngine(); }
+    public void onActiveLayerChanged() { canvas.setOverlayImage(null); syncControls(); }
 
     /** 图层结构/属性离散变化后：全量同步（与 afterStateChange 同路，另刷图层面板）。 */
     public void afterLayerChange() { afterStateChange(false); }
@@ -626,24 +653,66 @@ public class MainFrame extends JFrame {
     }
 
     // ---------- 文件操作 ----------
+    private boolean confirmDiscard() {
+        return !projectDirty || JOptionPane.showConfirmDialog(this,
+                "工程有尚未保存的修改，继续后将离开当前编辑？",
+                "未保存的工程", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
+    }
+
+    private <T> void fileTask(String message, java.util.concurrent.Callable<T> action,
+                              java.util.function.Consumer<T> completed) {
+        JDialog dialog = new JDialog(this, message, Dialog.ModalityType.DOCUMENT_MODAL);
+        dialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        JPanel content = new JPanel(new BorderLayout(0, 12));
+        content.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        content.add(new JLabel(message + "…"), BorderLayout.NORTH);
+        JProgressBar bar = new JProgressBar();
+        bar.setIndeterminate(true);
+        content.add(bar, BorderLayout.CENTER);
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() throws Exception { return action.call(); }
+            @Override protected void done() {
+                dialog.dispose();
+                try {
+                    completed.accept(get());
+                } catch (Exception error) {
+                    Throwable cause = error.getCause() != null ? error.getCause() : error;
+                    JOptionPane.showMessageDialog(MainFrame.this, message + "失败：" + cause.getMessage(),
+                            "喵图", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+        dialog.setVisible(true);
+    }
+
     private void openFile() {
         JFileChooser fc = new JFileChooser();
         fc.setFileFilter(new FileNameExtensionFilter("图片文件", "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ppm", "pgm"));
-        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        File f = fc.getSelectedFile();
-        try {
-            BufferedImage img = Formats.load(f);
-            editor.setFreshImage(img);
-            originalImage = img;
-            fileName = f.getName();
-            canvas.clearCrop();
-            canvas.clearCutout();
-            canvas.clearPerspective();
-            afterStateChange(true);
-            setStatus("已打开 " + f.getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "打开失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION || !confirmDiscard()) return;
+        File file = fc.getSelectedFile();
+        fileTask("打开图片", () -> Formats.load(file), image -> {
+            editor.setFreshImage(image);
+            afterOpen(file);
+        });
+    }
+
+    private void afterOpen(File file) {
+        fileName = file.getName();
+        canvas.clearCrop();
+        canvas.clearCutout();
+        canvas.clearPerspective();
+        canvas.clearSelection();
+        afterStateChange(true);
+        projectDirty = false;
+        setStatus("已打开 " + fileName);
+    }
+
+    private boolean confirmOverwrite(File file) {
+        return !file.exists() || JOptionPane.showConfirmDialog(this, "覆盖 " + file.getName() + "？",
+                "确认覆盖", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION;
     }
 
     private void saveFile() {
@@ -651,156 +720,172 @@ public class MainFrame extends JFrame {
         JFileChooser fc = new JFileChooser();
         fc.setSelectedFile(new File(fileName.isEmpty() ? "meowtu.png" : fileName));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        File f = fc.getSelectedFile();
-        String fmt = Formats.normalizeFormat(Formats.extension(f));
-        if (!List.of(Formats.SAVE_FORMATS).contains(fmt)) {
-            fmt = "png";
-            f = new File(f.getParentFile(), f.getName() + ".png");
-        }
-        try {
-            Formats.save(f, composite(), fmt, 0.92f, 100);
-            fileName = f.getName();
+        File chosen = fc.getSelectedFile();
+        String extension = Formats.normalizeFormat(Formats.extension(chosen));
+        boolean supported = List.of(Formats.SAVE_FORMATS).contains(extension);
+        String format = supported ? extension : "png";
+        File file = supported ? chosen : new File(chosen.getParentFile(), chosen.getName() + ".png");
+        if (!confirmOverwrite(file)) return;
+        Editor snapshot = editor.copyForFileTask();
+        fileTask("保存图片", () -> {
+            Formats.save(file, snapshot.bakeCurrent(), format, 0.92f, 100);
+            return file;
+        }, saved -> {
+            fileName = saved.getName();
             updateInfo();
-            setStatus("已保存 " + f.getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "保存失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+            setStatus("已保存 " + fileName);
+        });
     }
 
     private void exportFile() {
         if (!editor.hasImage()) { setStatus("先打开一张图片"); return; }
-        JPanel p = new JPanel(new GridLayout(4, 2, 6, 6));
-        JComboBox<String> fmtBox = new JComboBox<>(Formats.SAVE_FORMATS);
-        String srcFmt = Formats.extension(new File(fileName)); // 默认跟随原图格式，避免 JPG 照片默认导成大 PNG
-        if ("jpeg".equals(srcFmt)) srcFmt = "jpg";
-        for (String s : Formats.SAVE_FORMATS) if (s.equals(srcFmt)) fmtBox.setSelectedItem(s);
-        JSlider q = new JSlider(10, 100, 92);
+        JPanel options = new JPanel(new GridLayout(4, 2, 6, 6));
+        JComboBox<String> formats = new JComboBox<>(Formats.SAVE_FORMATS);
+        String sourceFormat = Formats.normalizeFormat(Formats.extension(new File(fileName)));
+        if (List.of(Formats.SAVE_FORMATS).contains(sourceFormat)) formats.setSelectedItem(sourceFormat);
+        JSlider quality = new JSlider(10, 100, 92);
         JSpinner scale = new JSpinner(new SpinnerNumberModel(100, 5, 400, 5));
-        JLabel estLabel = new JLabel("预估体积：—");
-        // 导出选项为模态，期间文档不变，所有估算和最终写出共享一次合成。
-        BufferedImage source = composite();
-        Runnable updateEst = () -> {
-            try {
-                BufferedImage img = source;
-                int sc = (Integer) scale.getValue();
-                String fmt = (String) fmtBox.getSelectedItem();
-                q.setEnabled("jpg".equals(fmt));
-                if (!"jpg".equals(fmt) && !"png".equals(fmt)) {
-                    estLabel.setText("体积以导出文件为准");
-                    return;
-                }
-                if (sc != 100) img = Img.resize(img, Math.max(1, img.getWidth() * sc / 100), Math.max(1, img.getHeight() * sc / 100));
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                boolean ok;
-                if ("jpg".equals(fmt)) {
-                    javax.imageio.ImageWriter w = ImageIO.getImageWritersByFormatName("jpeg").next();
-                    javax.imageio.ImageWriteParam wp = w.getDefaultWriteParam();
-                    wp.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
-                    wp.setCompressionQuality(q.getValue() / 100f);
-                    BufferedImage rgb = new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_RGB);
-                    Graphics2D gg = rgb.createGraphics(); gg.setColor(java.awt.Color.WHITE); gg.fillRect(0, 0, rgb.getWidth(), rgb.getHeight()); gg.drawImage(img, 0, 0, null); gg.dispose();
-                    try (var stream = ImageIO.createImageOutputStream(bos)) {
-                        w.setOutput(stream);
-                        w.write(null, new javax.imageio.IIOImage(rgb, null, null), wp);
-                    } finally { w.dispose(); }
-                    ok = true;
-                } else {
-                    ok = ImageIO.write(img, fmt, bos);
-                }
-                if (ok) estLabel.setText(String.format("预估体积：约 %.1f KB（%d×%d）", bos.size() / 1024.0, img.getWidth(), img.getHeight()));
-            } catch (Exception ex) {
-                estLabel.setText("预估体积：—");
+        JLabel estimate = new JLabel(" ");
+        Dimension size = editor.getSize();
+        BufferedImage preview = canvas.getImage();
+        long[] revision = {0};
+        Timer estimator = new Timer(180, null);
+        estimator.setRepeats(false);
+        estimator.addActionListener(event -> {
+            String format = (String) formats.getSelectedItem();
+            long ticket = revision[0];
+            float amount = quality.getValue() / 100f;
+            long w = Math.max(1L, (long) size.width * (Integer) scale.getValue() / 100);
+            long h = Math.max(1L, (long) size.height * (Integer) scale.getValue() / 100);
+            if (preview == null || !("jpg".equals(format) || "png".equals(format))) {
+                estimate.setText(w + " × " + h);
+                return;
             }
+            new SwingWorker<String, Void>() {
+                @Override protected String doInBackground() throws Exception {
+                    Formats.checkSize(w, h);
+                    double fit = Math.min(1.0, 512.0 / Math.max(w, h));
+                    BufferedImage sample = Img.resize(preview, Math.max(1, (int) Math.round(w * fit)),
+                            Math.max(1, (int) Math.round(h * fit)));
+                    long bytes = Formats.encodedSize(sample, format, amount);
+                    double extrapolated = (double) bytes * w * h / sample.getWidth() / sample.getHeight();
+                    return String.format("%d × %d，估计约 %.0f KB", w, h, extrapolated / 1024);
+                }
+
+                @Override protected void done() {
+                    if (ticket != revision[0] || !options.isShowing()) return;
+                    try { estimate.setText(get()); }
+                    catch (Exception error) { estimate.setText("无法估算，请检查输出尺寸"); }
+                }
+            }.execute();
+        });
+        Runnable scheduleEstimate = () -> {
+            revision[0]++;
+            quality.setEnabled("jpg".equals(formats.getSelectedItem()));
+            estimator.restart();
         };
-        fmtBox.addActionListener(e -> updateEst.run());
-        q.addChangeListener(e -> { if (!q.getValueIsAdjusting()) updateEst.run(); });
-        scale.addChangeListener(e -> updateEst.run());
-        updateEst.run();
-        p.add(new JLabel("格式")); p.add(fmtBox);
-        p.add(new JLabel("JPEG 质量")); p.add(q);
-        p.add(new JLabel("缩放 %")); p.add(scale);
-        p.add(new JLabel("")); p.add(estLabel);
-        if (JOptionPane.showConfirmDialog(this, p, "导出选项", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
-        JFileChooser fc = new JFileChooser();
-        String fmt = (String) fmtBox.getSelectedItem();
-        fc.setSelectedFile(new File("meowtu-export." + fmt));
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        formats.addActionListener(event -> scheduleEstimate.run());
+        quality.addChangeListener(event -> { if (!quality.getValueIsAdjusting()) scheduleEstimate.run(); });
+        scale.addChangeListener(event -> scheduleEstimate.run());
+        options.add(new JLabel("格式")); options.add(formats);
+        options.add(new JLabel("JPEG 质量")); options.add(quality);
+        options.add(new JLabel("缩放 %")); options.add(scale);
+        options.add(new JLabel("输出")); options.add(estimate);
+        scheduleEstimate.run();
+        int answer = JOptionPane.showConfirmDialog(this, options, "导出选项", JOptionPane.OK_CANCEL_OPTION);
+        estimator.stop();
+        revision[0]++;
+        if (answer != JOptionPane.OK_OPTION) return;
+        int percent = (Integer) scale.getValue();
         try {
-            File outFile = fc.getSelectedFile();
-            String ext = Formats.normalizeFormat(Formats.extension(outFile));
-            if (!ext.equals(fmt)) {
-                String name = outFile.getName();
-                int dot = name.lastIndexOf('.');
-                if (dot > 0) name = name.substring(0, dot);
-                outFile = new File(outFile.getParentFile(), name + "." + fmt);
-            }
-            Formats.save(outFile, source, fmt, q.getValue() / 100f, (Integer) scale.getValue());
-            setStatus("已导出 " + outFile.getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "导出失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
+            Formats.checkSize(Math.max(1L, (long) size.width * percent / 100),
+                    Math.max(1L, (long) size.height * percent / 100));
+        } catch (java.io.IOException error) {
+            setStatus("导出失败：" + error.getMessage());
+            return;
         }
+        JFileChooser chooser = new JFileChooser();
+        String format = (String) formats.getSelectedItem();
+        chooser.setSelectedFile(new File("meowtu-export." + format));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File chosen = chooser.getSelectedFile();
+        File file = withExtension(chosen, format);
+        if (!confirmOverwrite(file)) return;
+        float amount = quality.getValue() / 100f;
+        Editor snapshot = editor.copyForFileTask();
+        fileTask("导出图片", () -> {
+            Formats.save(file, snapshot.bakeCurrent(), format, amount, percent);
+            return file;
+        }, saved -> setStatus("已导出 " + saved.getName()));
     }
 
+    private static File withExtension(File file, String extension) {
+        if (Formats.normalizeFormat(Formats.extension(file)).equals(extension)) return file;
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) name = name.substring(0, dot);
+        return new File(file.getParentFile(), name + "." + extension);
+    }
 
-    // ---------- 工程文件 / 配方（与网页版同一 JSON 格式互通） ----------
+    // ---------- 工程文件 / 配方 ----------
     private void openProject() {
-        JFileChooser fc = new JFileChooser();
-        fc.setFileFilter(new FileNameExtensionFilter("喵图工程文件", "meowtu"));
-        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        try {
-            String json = java.nio.file.Files.readString(fc.getSelectedFile().toPath(), java.nio.charset.StandardCharsets.UTF_8);
-            ProjectIO.importProject(editor, json);
-            // 对比原图取最底层像素（工程的原始底图），不是已编辑的合成图
-            originalImage = editor.layerCount() > 0 && editor.layerAt(0).canvas != null
-                    ? editor.layerAt(0).canvas : editor.bakeCurrent();
-            fileName = fc.getSelectedFile().getName();
-            afterStateChange(true);
-            setStatus("已打开工程 " + fc.getSelectedFile().getName() + "（" + editor.layerCount() + " 个图层）");
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "打开工程失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new FileNameExtensionFilter("喵图工程文件", "meowtu"));
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        fileTask("打开工程", () -> ProjectIO.readProject(ProjectIO.readFile(file.toPath(), 128)), document -> {
+            if (!confirmDiscard()) return;
+            document.apply(editor);
+            afterOpen(file);
+        });
     }
 
     private void saveProject() {
         if (!editor.hasImage()) { setStatus("先打开一张图片"); return; }
-        JFileChooser fc = new JFileChooser();
-        fc.setSelectedFile(new File("未命名.meowtu"));
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        try {
-            java.nio.file.Files.writeString(fc.getSelectedFile().toPath(), ProjectIO.exportProject(editor), java.nio.charset.StandardCharsets.UTF_8);
-            setStatus("工程已保存 " + fc.getSelectedFile().getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "保存工程失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("未命名.meowtu"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File file = withExtension(chooser.getSelectedFile(), "meowtu");
+        if (!confirmOverwrite(file)) return;
+        Editor snapshot = editor.copyForFileTask();
+        fileTask("保存工程", () -> {
+            ProjectIO.writeFile(file.toPath(), ProjectIO.exportProject(snapshot), 128);
+            return file;
+        }, saved -> {
+            projectDirty = false;
+            setStatus("工程已保存 " + saved.getName());
+        });
     }
 
     private void saveRecipe() {
         if (!editor.hasImage()) { setStatus("先打开一张图片"); return; }
-        JFileChooser fc = new JFileChooser();
-        fc.setSelectedFile(new File("配方.meowtu-recipe"));
-        if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        try {
-            java.nio.file.Files.writeString(fc.getSelectedFile().toPath(), ProjectIO.exportRecipe(editor), java.nio.charset.StandardCharsets.UTF_8);
-            setStatus("配方已导出 " + fc.getSelectedFile().getName());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "导出配方失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File("配方.meowtu-recipe"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File file = withExtension(chooser.getSelectedFile(), "meowtu-recipe");
+        if (!confirmOverwrite(file)) return;
+        Editor snapshot = editor.copyForFileTask();
+        fileTask("导出配方", () -> {
+            ProjectIO.writeFile(file.toPath(), ProjectIO.exportRecipe(snapshot), 32);
+            return file;
+        }, saved -> setStatus("配方已导出 " + saved.getName()));
     }
 
     private void applyRecipeFile() {
         if (!editor.hasImage()) { setStatus("先打开一张图片"); return; }
-        JFileChooser fc = new JFileChooser();
-        fc.setFileFilter(new FileNameExtensionFilter("喵图配方文件", "meowtu-recipe"));
-        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-        try {
-            String json = java.nio.file.Files.readString(fc.getSelectedFile().toPath(), java.nio.charset.StandardCharsets.UTF_8);
-            int n = ProjectIO.applyRecipe(editor, json);
+        JFileChooser chooser = new JFileChooser();
+        chooser.setFileFilter(new FileNameExtensionFilter("喵图配方文件", "meowtu-recipe"));
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        Dimension size = editor.getSize();
+        int layerCount = editor.layerCount();
+        fileTask("读取配方", () -> ProjectIO.readRecipe(ProjectIO.readFile(file.toPath(), 32),
+                layerCount, size), recipe -> {
+            int count = recipe.apply(editor);
             editor.settleAfterExternalChange();
             afterStateChange(false);
-            setStatus("配方已套用 " + n + " 个图层");
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "套用配方失败：" + ex.getMessage(), "喵图", JOptionPane.ERROR_MESSAGE);
-        }
+            setStatus("配方已套用 " + count + " 个图层");
+        });
     }
 
     /** 示例图：真实摄影橘猫（内嵌，来源 Pexels），预设青橙调色。 */
@@ -813,8 +898,8 @@ public class MainFrame extends JFrame {
     }
 
     private void loadSample(BufferedImage img, String name, String preset, String title) {
+        if (!confirmDiscard()) return;
         editor.setFreshImage(img);
-        originalImage = img;
         canvas.clearCrop();
         canvas.clearCutout();
         canvas.clearPerspective();

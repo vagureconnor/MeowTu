@@ -4,6 +4,7 @@ import meowtu.core.AdjustParams;
 import meowtu.core.AdvAdjust;
 import meowtu.core.Curves;
 import meowtu.core.Img;
+import meowtu.core.Formats;
 import meowtu.core.Json;
 import meowtu.core.Lut;
 
@@ -13,6 +14,12 @@ import java.awt.Point;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.StandardCopyOption;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -36,12 +43,46 @@ public final class ProjectIO {
             "saturation", "vibrance", "highlights", "shadows", "whites", "blacks", "clarity", "sharpen"};
     private static final String[] CURVE_KEYS = {"rgb", "r", "g", "b"};
 
+    static String readFile(Path file, int mb) throws IOException {
+        int limit = mb * 1024 * 1024;
+        if (Files.size(file) > limit) throw new IOException("文件超过 " + mb + " MiB");
+        try (var input = Files.newInputStream(file)) {
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("文件超过 " + mb + " MiB");
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+    }
+
+    static void writeFile(Path selected, String json, int mb) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > mb * 1024 * 1024) throw new IOException("文件超过 " + mb + " MiB");
+        Path target = selected.toAbsolutePath();
+        Path temp = Files.createTempFile(target.getParent(), ".meowtu-", ".tmp");
+        try {
+            Files.write(temp, bytes);
+            try {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
     // ---------- 导出 ----------
     public static String exportProject(Editor ed) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("format", PROJECT_FORMAT);
         root.put("version", (double) VERSION);
         java.awt.Dimension d = ed.getSize();
+        validateSize(d.width,d.height);
+        long total = (long) d.width * d.height * ed.layers().stream()
+                .mapToLong(layer -> (layer.canvas != null ? 1 : 0) + (layer.mask != null ? 1 : 0)).sum();
+        if (ed.original() != null && ed.layers().stream().noneMatch(layer -> layer.canvas == ed.original()))
+            total += (long) ed.original().getWidth() * ed.original().getHeight();
+        if (total > 96_000_000 || ed.layerCount() > 128)
+            throw new IllegalArgumentException("工程图层数或总像素数超限");
         root.put("docW", (double) d.width);
         root.put("docH", (double) d.height);
         root.put("activeIdx", (double) ed.activeIndex());
@@ -49,6 +90,14 @@ public final class ProjectIO {
         List<Object> ls = new ArrayList<>();
         for (Editor.Layer l : ed.layers()) ls.add(layerToJson(l, true));
         root.put("layers", ls);
+        if (ed.original() != null) {
+            int index = -1;
+            for (int i=0; i<ed.layerCount(); i++) {
+                if (ed.layerAt(i).canvas == ed.original()) { index = i; break; }
+            }
+            if (index >= 0) root.put("originalIndex", index);
+            else root.put("original", pngDataUrl(ed.original()));
+        }
         BufferedImage flat = ed.bakeCurrent();
         if (flat != null) root.put("preview", pngDataUrl(Img.downscale(flat, 320)));
         return Json.write(root);
@@ -83,72 +132,193 @@ public final class ProjectIO {
         m.put("lut", lutToJson(l.lut));
         if (withPixels) {
             m.put("image", l.canvas == null ? null : pngDataUrl(l.canvas));
-            m.put("mask", l.mask == null ? null : pngDataUrl(l.mask));
         }
+        m.put("mask", l.mask == null ? null : pngDataUrl(l.mask));
         return m;
     }
 
     // ---------- 导入 ----------
-    /** 读入工程并替换编辑器文档（一步可撤销）。格式不对抛中文 IllegalArgumentException 且不动文档。 */
-    public static void importProject(Editor ed, String json) {
-        Object parsed = Json.parse(json);
-        if (!(parsed instanceof Map)) throw new IllegalArgumentException("工程文件已损坏，无法打开");
-        @SuppressWarnings("unchecked") Map<String, Object> root = (Map<String, Object>) parsed;
-        if (!PROJECT_FORMAT.equals(root.get("format"))) throw new IllegalArgumentException("这不是喵图工程文件");
-        if (num(root.get("version"), -1) != VERSION) throw new IllegalArgumentException("工程文件版本不受支持");
-        Object lo = root.get("layers");
-        if (!(lo instanceof List) || ((List<?>) lo).isEmpty() || num(root.get("docW"), 0) <= 0 || num(root.get("docH"), 0) <= 0)
-            throw new IllegalArgumentException("工程文件已损坏，无法打开");
-        List<Editor.Layer> layers = new ArrayList<>();
-        for (Object o : (List<?>) lo) {
-            if (!(o instanceof Map)) throw new IllegalArgumentException("工程文件已损坏，无法打开");
-            @SuppressWarnings("unchecked") Map<String, Object> lm = (Map<String, Object>) o;
-            layers.add(layerFromJson(lm, true));
-        }
-        List<TextObject> texts = textsFromJson(root.get("texts"));
-        int active = (int) num(root.get("activeIdx"), layers.size() - 1);
-        ed.replaceDocument(layers, active, texts);
+    private static void validateSize(int w,int h) {
+        try { Formats.checkSize(w,h); }
+        catch (IOException error) { throw new IllegalArgumentException(error.getMessage(),error); }
     }
 
-    /** 套用配方：按层序套到当前文档前 min(配方层数, 文档层数) 层，返回实际套用数。 */
+    private static int exactInteger(Object value, String field) {
+        double number = num(value, Double.NaN);
+        if (!Double.isFinite(number) || number != (int) number)
+            throw new IllegalArgumentException(field + "无效");
+        return (int) number;
+    }
+
+    record Project(List<Editor.Layer> layers, int active, List<TextObject> texts, BufferedImage original) {
+        void apply(Editor editor) { editor.replaceDocument(layers, active, texts, original); }
+    }
+
+    public static void importProject(Editor ed, String json) {
+        readProject(json).apply(ed);
+    }
+
+    static Project readProject(String json) {
+        Map<String, Object> root = readHeader(json, PROJECT_FORMAT);
+        List<?> values = readLayers(root);
+        int width = exactInteger(root.get("docW"), "宽度");
+        int height = exactInteger(root.get("docH"), "高度");
+        validateSize(width,height);
+        long pixels = 0;
+        var keys = new java.util.HashSet<String>();
+        for (Object value : values) {
+            Map<String, Object> layer = readLayer(value);
+            String id = layerId(layer.get("id"));
+            if (id != null && !keys.add(id)) throw new IllegalArgumentException("重复的图层标识");
+            Object data = layer.get("image");
+            if ("pixel".equals(layer.get("kind")) && data == null) throw new IllegalArgumentException("像素层缺少图像");
+            for (String field : List.of("image","mask")) {
+                if (layer.get(field) == null) continue;
+                var size = pngSize(layer.get(field));
+                if (size.width != width || size.height != height)
+                    throw new IllegalArgumentException("图层或蒙版尺寸与工程不一致");
+                pixels += (long) width * height;
+            }
+        }
+        if (root.get("original") != null) {
+            var size = pngSize(root.get("original"));
+            pixels += (long) size.width * size.height;
+        }
+        if (pixels > 96_000_000) throw new IllegalArgumentException("工程图像总像素数超限");
+        int active = root.get("activeIdx") != null ? exactInteger(root.get("activeIdx"), "活动图层") : values.size() - 1;
+        if (active < 0 || active >= values.size()) throw new IllegalArgumentException("活动图层索引无效");
+        int index = root.get("originalIndex") != null ? exactInteger(root.get("originalIndex"), "原图索引") : -1;
+        if (root.get("originalIndex") != null &&
+            (index < 0 || index >= values.size() || !"pixel".equals(readLayer(values.get(index)).get("kind"))))
+            throw new IllegalArgumentException("原图索引无效");
+        List<Editor.Layer> layers = new ArrayList<>();
+        for (Object value : values) layers.add(layerFromJson(readLayer(value),true));
+        if (layers.stream().noneMatch(layer -> layer.canvas != null))
+            throw new IllegalArgumentException("工程缺少像素图层");
+        List<TextObject> texts = textsFromJson(root.get("texts"));
+        BufferedImage original = index >= 0 ? layers.get(index).canvas
+                : root.get("original") instanceof String data ? fromDataUrl(data) : null;
+        if (original == null) {
+            Editor imported = new Editor();
+            imported.replaceDocument(layers, active, texts, null);
+            original = imported.original();
+        }
+        return new Project(layers, active, texts, original);
+    }
+
+    record Recipe(List<Editor.Layer> states, List<Boolean> hasMask) {
+        int apply(Editor ed) {
+            if (states.isEmpty()) return 0;
+            ed.pushHistorySnapshot("套用配方");
+            for (int i = 0; i < states.size(); i++) {
+                Editor.Layer src = states.get(i), dst = ed.layerAt(i);
+                dst.visible = src.visible;
+                dst.opacity = src.opacity;
+                dst.blendMode = src.blendMode;
+                dst.params.setFrom(src.params);
+                for (int ch = 0; ch < 4; ch++) dst.curves.setPoints(ch, src.curves.points(ch));
+                dst.filter = src.filter;
+                dst.filterParams = src.filterParams;
+                dst.filterStrength = src.filterStrength;
+                dst.adj = src.adj;
+                dst.lut = src.lut;
+                if (!dst.kind.equals("adj")) dst.style = src.style;
+                if (hasMask.get(i)) {
+                    dst.mask = src.mask;
+                    dst.maskEnabled = src.maskEnabled;
+                }
+            }
+            return states.size();
+        }
+    }
+
     public static int applyRecipe(Editor ed, String json) {
-        Object parsed = Json.parse(json);
-        if (!(parsed instanceof Map)) throw new IllegalArgumentException("配方文件已损坏，无法打开");
-        @SuppressWarnings("unchecked") Map<String, Object> root = (Map<String, Object>) parsed;
-        if (!RECIPE_FORMAT.equals(root.get("format"))) throw new IllegalArgumentException("这不是喵图配方文件");
-        if (num(root.get("version"), -1) != VERSION) throw new IllegalArgumentException("配方文件版本不受支持");
-        Object lo = root.get("layers");
-        if (!(lo instanceof List) || ((List<?>) lo).isEmpty()) throw new IllegalArgumentException("配方文件已损坏，无法打开");
-        int n = Math.min(((List<?>) lo).size(), ed.layerCount());
+        return readRecipe(json, ed.layerCount(), ed.getSize()).apply(ed);
+    }
+
+    static Recipe readRecipe(String json, int layerCount, java.awt.Dimension size) {
+        List<?> values = readLayers(readHeader(json, RECIPE_FORMAT));
+        long pixels = 0;
+        long resized = 0;
+        for (int i=0; i<values.size(); i++) {
+            var layer = readLayer(values.get(i));
+            if (layer.get("mask") != null) {
+                var mask = pngSize(layer.get("mask"));
+                pixels += (long) mask.width * mask.height;
+                if (i < layerCount) resized += (long) size.width * size.height;
+            }
+        }
+        if (Math.max(pixels,resized) > 96_000_000) throw new IllegalArgumentException("配方蒙版总像素数超限");
+        int count = Math.min(layerCount, values.size());
         List<Editor.Layer> states = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            @SuppressWarnings("unchecked") Map<String, Object> lm = (Map<String, Object>) ((List<?>) lo).get(i);
-            states.add(layerFromJson(lm, false));
+        List<Boolean> hasMask = new ArrayList<>();
+        for (int i=0; i<count; i++) {
+            var layer = readLayer(values.get(i));
+            Editor.Layer state = layerFromJson(layer, false);
+            if (layer.get("mask") instanceof String data) {
+                BufferedImage mask = fromDataUrl(data);
+                state.mask = mask.getWidth() == size.width && mask.getHeight() == size.height ? mask
+                        : Img.resize(mask, size.width, size.height);
+            }
+            states.add(state);
+            hasMask.add(layer.containsKey("mask"));
         }
-        // 解析全部成功后才入历史栈：坏配方不污染撤销栈
-        ed.pushHistorySnapshot("套用配方");
-        for (int i = 0; i < n; i++) {
-            Editor.Layer src = states.get(i), dst = ed.layerAt(i);
-            dst.visible = src.visible;
-            dst.opacity = src.opacity;
-            dst.blendMode = src.blendMode;
-            dst.params.setFrom(src.params);
-            for (int ch = 0; ch < 4; ch++) dst.curves.setPoints(ch, src.curves.points(ch));
-            dst.filter = src.filter;
-            dst.filterParams = src.filterParams;
-            dst.filterStrength = src.filterStrength;
-            dst.adj = src.adj;
-            dst.lut = src.lut;
-            if (!dst.kind.equals("adj")) dst.style = src.style;
-        }
-        return n;
+        return new Recipe(states,hasMask);
+    }
+
+    private static Map<String, Object> readHeader(String json, String expectedFormat) {
+        Object parsed = Json.parse(json);
+        if (!(parsed instanceof Map<?,?>)) throw new IllegalArgumentException("喵图文件已损坏");
+        var root = castMap(parsed);
+        if (!expectedFormat.equals(root.get("format"))) throw new IllegalArgumentException("喵图文件类型不匹配");
+        if (num(root.get("version"), -1) != VERSION)
+            throw new IllegalArgumentException("不支持的文件版本：" + root.get("version"));
+        return root;
+    }
+
+    private static List<?> readLayers(Map<String, Object> root) {
+        if (!(root.get("layers") instanceof List<?> list) || list.isEmpty() || list.size() > 128)
+            throw new IllegalArgumentException("图层数量无效");
+        return list;
+    }
+
+    private static Map<String, Object> readLayer(Object value) {
+        if (!(value instanceof Map<?,?>)) throw new IllegalArgumentException("无效的图层");
+        Map<String, Object> layer = castMap(value);
+        if (!(layer.get("params") instanceof Map<?,?>) || !(layer.get("curves") instanceof Map<?,?>) ||
+            !(layer.get("kind") == null || List.of("pixel","adj").contains(layer.get("kind"))))
+            throw new IllegalArgumentException("图层参数无效");
+        double opacity = num(layer.get("opacity"), layer.get("opacity") == null ? 1 : -1);
+        if (!Double.isFinite(opacity) || opacity < 0 || opacity > 1)
+            throw new IllegalArgumentException("图层不透明度必须在 0 到 1 之间");
+        return layer;
+    }
+
+    private static String layerId(Object id) {
+        if (id instanceof String key) return key;
+        if (id instanceof Number) return "W" + exactInteger(id,"图层标识");
+        if (id != null) throw new IllegalArgumentException("图层标识无效");
+        return null;
+    }
+
+    private static java.awt.Dimension pngSize(Object data) {
+        String prefix = "data:image/png;base64,";
+        if (!(data instanceof String url) || !url.startsWith(prefix) || url.length() < prefix.length()+32)
+            throw new IllegalArgumentException("只允许内嵌 PNG");
+        byte[] bytes = Base64.getDecoder().decode(url.substring(prefix.length(),prefix.length()+32));
+        var buf = java.nio.ByteBuffer.wrap(bytes);
+        if (buf.getLong() != 0x89504e470d0a1a0aL || buf.getInt() != 13 || buf.getInt() != 0x49484452)
+            throw new IllegalArgumentException("PNG 文件头无效");
+        int w = buf.getInt(), h = buf.getInt();
+        validateSize(w,h);
+        return new java.awt.Dimension(w,h);
     }
 
     private static Editor.Layer layerFromJson(Map<String, Object> lm, boolean withPixels) {
         String kind = str(lm.get("kind"), "pixel");
         if (!kind.equals("pixel") && !kind.equals("adj")) throw new IllegalArgumentException("工程文件已损坏，无法打开");
         Editor.Layer l = new Editor.Layer();
-        l.id = str(lm.get("id"), null);
+        l.id = layerId(lm.get("id"));
         l.name = str(lm.get("name"), "图层");
         l.kind = kind;
         l.visible = lm.get("visible") == null || Boolean.TRUE.equals(lm.get("visible"));
@@ -317,12 +487,12 @@ public final class ProjectIO {
 
     static BufferedImage fromDataUrl(String s) {
         try {
-            int comma = s.indexOf(',');
-            String b64 = comma >= 0 ? s.substring(comma + 1) : s;
+            pngSize(s);
+            String b64 = s.substring(s.indexOf(',') + 1);
             byte[] bytes = Base64.getDecoder().decode(b64);
-            BufferedImage img = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (img == null) throw new IllegalArgumentException("工程文件已损坏，无法打开");
-            return Img.copy(img);
+            try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+                return Formats.readImage(input, "png");
+            }
         } catch (java.io.IOException e) {
             throw new IllegalArgumentException("工程文件已损坏，无法打开");
         }

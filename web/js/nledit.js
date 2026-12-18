@@ -75,12 +75,22 @@ P.count++; continue;
 }
 const regional =!!(MASK_OF[o.region] || o.region === 'background');
 const deltas = {};
-if (PARAM_LABEL[o.op]) deltas[o.op] = o.op === 'exposure' && !o.absolute ? o.delta / 10: o.delta; // 曝光：解析单位 → EV
+if (PARAM_LABEL[o.op]) deltas[o.op] = o.op === 'exposure' && !o.absolute && !o.ev ? o.delta / 10: o.delta; // 曝光：解析单位 → EV
 else if (COMPOSITE[o.op]) Object.assign(deltas, COMPOSITE[o.op](o.delta));
 if (Object.keys(deltas).length) {
 if (regional) addParams(jobFor(o.region).params, deltas);
-else if (o.absolute && PARAM_LABEL[o.op]) P.absolutes[o.op] = deltas[o.op];
-else addParams(P.params, deltas);
+else {
+  for (const [key, value] of Object.entries(deltas)) {
+    if (o.absolute) {
+      delete P.params[key];
+      P.absolutes[key] = value;
+    } else if (Object.hasOwn(P.absolutes, key)) {
+      P.absolutes[key] += value;
+    } else {
+      P.params[key] = (P.params[key] || 0) + value;
+    }
+  }
+}
 P.lines.push(rl + (OP_LABEL[o.op] || PARAM_LABEL[o.op]) + (o.absolute ? ' 设为 ' : o.delta > 0 ? ' +' : ' ') + (o.op === 'exposure' ? deltas[o.op] + ' EV' : o.delta));
 P.count++; continue;
 }
@@ -126,6 +136,11 @@ return name? M[name](imgData, { feather: rad}): null;
 
 // 一个区域任务：调整一份 → 按掩膜混合回原图
 function applyJob(ed, base, job) {
+const bctx = base.getContext('2d');
+const before = job.region==='global' ? null : bctx.getImageData(0,0,base.width,base.height);
+const mask = before ? regionMask(before,job.region,base.width,base.height) : null;
+if (before && (!mask || !mask.some((value,index) => value>0.01 && before.data[4*index+3]>0)))
+  return { canvas:base, skipped:true };
 let adj = base;
 if (Object.keys(job.params).length) adj = ed.applyStateToCanvas(adj, { params: job.params});
 for (const f of job.filters) adj = ed.applyStateToCanvas(adj, { filter: f.id, filterParams: f.params});
@@ -134,11 +149,8 @@ const ctx = adj.getContext('2d'), img = ctx.getImageData(0, 0, adj.width, adj.he
 for (const c of job.custom) CUSTOM[c.op](img.data, c.delta, adj.width, adj.height);
 ctx.putImageData(img, 0, 0);
 }
-if (job.region === 'global') return adj;
-const bctx = base.getContext('2d');
-const mask = regionMask(bctx.getImageData(0, 0, base.width, base.height), job.region, base.width, base.height);
-if (!mask) return adj;
-const bd = bctx.getImageData(0, 0, base.width, base.height), ad = adj.getContext('2d').getImageData(0, 0, adj.width, adj.height);
+if (job.region === 'global') return {canvas:adj,skipped:false};
+const bd = before, ad = adj.getContext('2d').getImageData(0, 0, adj.width, adj.height);
 const out = document.createElement('canvas'); out.width = base.width; out.height = base.height;
 const octx = out.getContext('2d'), oi = octx.createImageData(out.width, out.height);
 for (let i = 0, j = 0; i < mask.length; i++, j += 4) {
@@ -149,7 +161,7 @@ oi.data[j + 2] = bd.data[j + 2] + (ad.data[j + 2] - bd.data[j + 2]) * m;
 oi.data[j + 3] = bd.data[j + 3] + (ad.data[j + 3] - bd.data[j + 3]) * m;
 }
 octx.putImageData(oi, 0, 0);
-return out;
+return {canvas:out,skipped:false};
 }
 
 /* ---------- 执行：整体一步撤销（标签「一句话修图」） ---------- */
@@ -183,15 +195,19 @@ for (const k in P.params) merged[k] = cur[k] + P.params[k];
 for (const k in P.absolutes) merged[k] = P.absolutes[k];
 if (Object.keys(merged).length) ed.setAdjust(merged);
 if (P.filter) ed.setFilterLive(P.filter.id, P.filter.params);
-let baked = false;
+let baked = false, skippedRegions = 0;
 if (jobs.length &&!isAdj) {
 let E = ed.renderActiveLayerCanvas(); // 已含上面合并的全图状态，所见即所得
-for (const job of jobs) E = applyJob(ed, E, job);
-ed.replaceActiveCanvas(E); // 区域效果只能烘焙；全图状态已含在 E 里，不重复
-baked = true;
+for (const job of jobs) {
+  const result = applyJob(ed,E,job);
+  if (result.skipped) { skippedRegions++; continue; }
+  E = result.canvas;
+  baked = true;
+}
+if (baked) ed.replaceActiveCanvas(E);
 } else if (jobs.length) done -= jobs.reduce((n, j) => n + Object.keys(j.params).length + j.filters.length + j.custom.length, 0);
 ed.endOp();
-return { done, lines: P.lines, baked, skipped: jobs.length && isAdj? jobs.length: 0};
+return { done:Math.max(0,done-skippedRegions), lines:P.lines, baked, skipped:isAdj?jobs.length:0, skippedRegions };
 }
 
 /* ---------- 一键换背景：背景库（程序绘制，不用外部图片） ---------- */

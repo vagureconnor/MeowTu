@@ -75,6 +75,10 @@ function parseClause(rawClause, result) {
   if (/水印|去掉背景|去背景|黑白.*上色/.test(clause) || LEX.unsupported.some(u => clause.includes(u))) {
     result.unsupported.push(rawClause); return;
   }
+  if (/百分之|[%％]/.test(clause)) {
+    result.unsupported.push(rawClause); return;
+  }
+  clause = clause.replace(/负(?=[一二两三四五六七八九十百\d])/g, '-');
   for (const n of LEX.nouns) clause = clause.split(n).join('＊');
   // 取消/恢复类
   if (/取消|去掉|恢复|还原|清除/.test(clause)) {
@@ -110,26 +114,42 @@ function parseClause(rawClause, result) {
   let produced = styled;
   // 数字直达：参数名 + (加|减|调到|设为) + 数字；无数字时「高/低」给默认步长
   const numericOps = new Set();
-  for (const [name, op] of PARAM_ENTRIES) {
-    const re = new RegExp(name + '\\s*(降低到|提高到|增加到|减少到|加|减|增加|提高|降低|调到|设为|设置为|到)?\\s*([+-]?\\d+(?:\\.\\d+)?|[一二两三四五六七八九十百]+)');
-    const m = clause.match(re);
-    if (m) {
-      const v = Number.isFinite(Number(m[2])) ? Number(m[2]) : cnToNum(m[2]);
-      if (v != null && !numericOps.has(op)) {
-        const absolute = /到|设为|设置为/.test(m[1] || '');
-        const delta = !absolute && /减|降低/.test(m[1] || '') ? -Math.abs(v) : v;
-        if (absolute && (region !== 'global' || Math.abs(delta) > (op === 'exposure' ? 3 : 100))) {
-          result.unsupported.push(rawClause); return;
-        }
-        result.ops.push({ region, op, delta, absolute });
-        numericOps.add(op);
-        produced = true;
-      }
-    } else if (clause.includes(name)) {
-      const seg = clause.slice(clause.indexOf(name) + name.length);
-      if (/高|大|多/.test(seg)) { result.ops.push({ region, op, delta: Math.round(10 * mult) }); produced = true; }
-      else if (/低|小|少/.test(seg)) { result.ops.push({ region, op, delta: Math.round(-10 * mult) }); produced = true; }
+  const names = PARAM_ENTRIES.map(([name]) => name).join('|');
+  const verbs = '降低到|提高到|增加到|减少到|增加|提高|降低|减少|调到|设为|设置为|加|减|到';
+  const number = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+|[一二两三四五六七八九十百]+)';
+  const direct = new RegExp('(?:(' + verbs + ')\\s*)?(' + names + ')\\s*(' + verbs + ')?\\s*(' + number + ')\\s*(EV)?|再\\s*(' + verbs + ')\\s*(' + number + ')\\s*(EV)?', 'gi');
+  const numeric = [];
+  let currentParameter;
+  for (const match of clause.matchAll(direct)) {
+    const [,before,name,after,first,firstUnit,again,later,laterUnit] = match;
+    if (name) currentParameter = name;
+    const op = LEX.paramNames[currentParameter];
+    if (!op) continue;
+    const verb = after || before || again || '';
+    const raw = first || later, unit = firstUnit || laterUnit;
+    const digits = raw.replace(/^[+-]/, '');
+    const value = /^\d|\./.test(digits) ? Number(digits) : cnToNum(digits);
+    const absolute = /到|设为|设置为/.test(verb);
+    const negative = raw.startsWith('-') || (!absolute && /减|降低/.test(verb));
+    const delta = negative ? -value : value;
+    const min = op === 'sharpen' ? 0 : op === 'exposure' ? -3 : -100;
+    const max = op === 'exposure' ? 3 : 100;
+    const ev = op === 'exposure';
+    if (value == null || !Number.isFinite(value) || unit && !ev || absolute && region !== 'global' ||
+        (absolute || ev && unit) && (delta < min || delta > max) || !absolute && !unit && value > 100) {
+      result.unsupported.push(rawClause);
+      return;
     }
+    numeric.push({ region, op, delta, absolute, ...(ev && (absolute || unit) ? { ev: true } : {}) });
+    numericOps.add(op);
+  }
+  result.ops.push(...numeric);
+  produced ||= numeric.length > 0;
+  for (const [name, op] of PARAM_ENTRIES) {
+    if (numericOps.has(op) || !clause.includes(name)) continue;
+    const seg = clause.slice(clause.indexOf(name) + name.length);
+    if (/高|大|多/.test(seg)) { result.ops.push({ region, op, delta: Math.round(10 * mult) }); produced = true; }
+    else if (/低|小|少/.test(seg)) { result.ops.push({ region, op, delta: Math.round(-10 * mult) }); produced = true; }
   }
   // 属性词（已被数字直达接管的操作跳过，避免重复计数）
   for (const g of findAttrs(clause)) {
@@ -152,18 +172,22 @@ function parseClause(rawClause, result) {
 
 function parseInstruction(text) {
   const result = { ops: [], unsupported: [], unknown: [], negated: [] };
-  const clauses = String(text).split(/[，,、；;。]|还有|并且|然后|而且/).map(s => s.trim()).filter(Boolean);
+  const clauses = String(text).split(/[，,、；;。]|还有|并且|然后|而且|但是|但|不过/).map(s => s.trim()).filter(Boolean);
   for (const c of clauses) parseClause(c, result);
-  // 合并同区域同操作（叠加并钳制），避免重复计数
-  const merged = new Map();
   const out = [];
-  for (const o of result.ops) {
-    if (o.reset || o.absolute) { out.push(o); continue; }
-    const k = o.region + '|' + o.op;
-    if (merged.has(k)) merged.get(k).delta += o.delta;
-    else { const c = { ...o }; merged.set(k, c); out.push(c); }
+  for (const op of result.ops) {
+    const previous = out[out.length - 1];
+    if (!op.reset && !op.absolute && previous && !previous.reset && !previous.absolute &&
+        previous.op === op.op && previous.region === op.region && previous.ev === op.ev) {
+      previous.delta += op.delta;
+    } else {
+      out.push(op);
+    }
   }
-  for (const o of out) if (!o.absolute && o.delta != null && o.op !== 'bw') o.delta = Math.max(-85, Math.min(85, o.delta));
+  for (const op of out) {
+    if (!op.absolute && !op.ev && op.delta != null && op.op !== 'bw')
+      op.delta = Math.max(-85, Math.min(85, op.delta));
+  }
   result.ops = out;
   return result;
 }

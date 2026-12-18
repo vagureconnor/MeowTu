@@ -23,6 +23,15 @@ public class CutoutPanel extends JPanel {
     private Color bgColor;               // null=透明预览
     private BufferedImage bgImage;       // 自选背景图（非 null 时优先于 bgColor）
     private JButton applyBtn;
+    private long cutTicket;
+    private long resultRevision;
+    private Editor.Layer resultLayer;
+    private BufferedImage resultSource;
+
+    private boolean hasCurrentResult() {
+        return resultImage != null && resultRevision == frame.editRevision() &&
+                resultLayer == frame.editor().activeLayer();
+    }
 
     public CutoutPanel(MainFrame frame) {
         super(new BorderLayout(0, 6));
@@ -48,7 +57,7 @@ public class CutoutPanel extends JPanel {
         rectBtn.setSelected(true);
         tools.add(rectBtn); tools.add(fgBtn); tools.add(bgBtn);
         body.add(tools);
-        body.add(leftRow(btn("清除框与画笔", () -> { frame.canvas().clearCutout(); resultImage = null; })));
+        body.add(leftRow(btn("清除框与画笔", () -> { frame.canvas().clearCutout(); frame.canvas().setOverlayImage(null); resultImage = null; cutTicket++; })));
 
         JButton run = new JButton("执行抠图");
         run.putClientProperty("flat.primary", Boolean.TRUE);
@@ -86,7 +95,7 @@ public class CutoutPanel extends JPanel {
         JButton apply = new JButton("应用到活动层");
         applyBtn = apply;
         apply.addActionListener(e -> {
-            if (resultImage == null) { frame.setStatus("还没有抠图结果"); return; }
+            if (!hasCurrentResult()) { frame.setStatus("请在当前图层重新执行抠图"); return; }
             frame.canvas().setOverlayImage(null);
             // 应用的是预览所见：选了背景就连背景一起应用到活动层，其余图层/文字不受影响
             BufferedImage out = composedResult();
@@ -128,21 +137,31 @@ public class CutoutPanel extends JPanel {
         if (!frame.hasImage()) { frame.setStatus("先打开一张图片"); return; }
         Rectangle rect = frame.canvas().getCutoutRect();
         if (rect == null) { frame.setStatus("还没有框选：先在画布上拖出主体矩形"); return; }
-        // 只抠活动层本身（不含其他图层与文字），应用后也不会把它们烘焙重复
-        BufferedImage base = frame.editor().renderActiveLayerCanvas();
-        if (base == null) { frame.setStatus("活动层是调整层，抠图请先选中像素图层"); return; }
+        Editor.Layer active = frame.editor().activeLayer();
+        if (active == null || active.canvas == null) {
+            frame.setStatus("活动层是调整层，抠图请先选中像素图层"); return;
+        }
+        Editor snapshot = frame.editor().copyForFileTask();
+        long revision = frame.editRevision(), ticket = ++cutTicket;
+        List<Point> foreground = scalePoints(frame.canvas().getFgStrokes(),1,1,2);
+        List<Point> background = scalePoints(frame.canvas().getBgStrokes(),1,1,2);
+        resultImage = null;
+        frame.canvas().setOverlayImage(null);
         status.setText("抠图计算中…（大图会先缩小计算）");
         frame.setStatus("抠图计算中…");
         new SwingWorker<BufferedImage, Void>() {
+            private BufferedImage base;
+
             @Override protected BufferedImage doInBackground() {
+                base = snapshot.renderActiveLayerCanvas();
                 BufferedImage small = Img.downscale(base, 460);
                 double fx = (double) small.getWidth() / base.getWidth();
                 double fy = (double) small.getHeight() / base.getHeight();
                 Rectangle sr = new Rectangle(
                         (int) (rect.x * fx), (int) (rect.y * fy),
                         Math.max(2, (int) (rect.width * fx)), Math.max(2, (int) (rect.height * fy)));
-                List<Point> fg = scalePoints(frame.canvas().getFgStrokes(), fx, fy);
-                List<Point> bg = scalePoints(frame.canvas().getBgStrokes(), fx, fy);
+                List<Point> fg = scalePoints(List.of(foreground), fx, fy, 1);
+                List<Point> bg = scalePoints(List.of(background), fx, fy, 1);
                 int[] alphaSmall = GrabCut.alpha(small, sr, fg, bg, 3);
                 // alpha 放大到原图尺寸
                 BufferedImage aImg = new BufferedImage(small.getWidth(), small.getHeight(), BufferedImage.TYPE_INT_ARGB);
@@ -153,15 +172,23 @@ public class CutoutPanel extends JPanel {
                 int[] basePx = Img.pixels(base);
                 int[] alphaPx = Img.pixels(aFull);
                 for (int i = 0; i < basePx.length; i++) {
-                    int a = alphaPx[i] >>> 24;
+                    int a = ((alphaPx[i] >>> 24) * (basePx[i] >>> 24) + 127) / 255;
                     basePx[i] = (a << 24) | (basePx[i] & 0xFFFFFF);
                 }
                 return Img.fromPixels(base.getWidth(), base.getHeight(), basePx);
             }
 
             @Override protected void done() {
+                if (ticket != cutTicket) return;
+                if (revision != frame.editRevision() || active != frame.editor().activeLayer()) {
+                    status.setText("文档或活动图层已变更，请重新抠图");
+                    return;
+                }
                 try {
                     resultImage = get();
+                    resultLayer = active;
+                    resultRevision = revision;
+                    resultSource = base;
                     status.setText("抠图完成：可换背景预览、应用或导出");
                     frame.setStatus("抠图完成");
                     showPreview();
@@ -173,11 +200,11 @@ public class CutoutPanel extends JPanel {
         }.execute();
     }
 
-    private List<Point> scalePoints(List<List<Point>> strokes, double fx, double fy) {
+    private List<Point> scalePoints(List<List<Point>> strokes, double fx, double fy, int step) {
         List<Point> out = new ArrayList<>();
         for (List<Point> stroke : strokes) {
             // 采样：每隔几个点取一个即可代表笔画
-            for (int i = 0; i < stroke.size(); i += 2) {
+            for (int i = 0; i < stroke.size(); i += step) {
                 Point p = stroke.get(i);
                 out.add(new Point((int) (p.x * fx), (int) (p.y * fy)));
             }
@@ -204,13 +231,13 @@ public class CutoutPanel extends JPanel {
     private void showPreview() { showPreview(null); }
 
     private void showPreview(meowtu.nl.NlEdit.Bg libBg) {
-        if (resultImage == null) {
-            frame.setStatus("先执行抠图，再选背景预览");
+        if (!hasCurrentResult()) {
+            frame.setStatus("请在当前图层重新执行抠图");
             return;
         }
         if (libBg != null) {
             BufferedImage blur = libBg.type.equals("blur")
-                    ? meowtu.nl.NlEdit.blurredCopy(frame.editor().renderActiveLayerCanvas(), 12) : null;
+                    ? meowtu.nl.NlEdit.blurredCopy(resultSource, 12) : null;
             bgImage = meowtu.nl.NlEdit.renderBackground(libBg, resultImage.getWidth(), resultImage.getHeight(), blur);
             bgColor = null;
         }
@@ -246,7 +273,7 @@ public class CutoutPanel extends JPanel {
     }
 
     private void exportPng() {
-        if (resultImage == null) { frame.setStatus("还没有抠图结果"); return; }
+        if (!hasCurrentResult()) { frame.setStatus("请在当前图层重新执行抠图"); return; }
         JFileChooser fc = new JFileChooser();
         fc.setSelectedFile(new File("meowtu-cutout.png"));
         if (fc.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {

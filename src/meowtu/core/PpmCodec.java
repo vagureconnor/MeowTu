@@ -30,55 +30,33 @@ public final class PpmCodec {
         int h = Integer.parseInt(nextToken(pin));
         int max = Integer.parseInt(nextToken(pin));
         if (w <= 0 || h <= 0 || max <= 0 || max > 65535) throw new IOException("PPM 头不合法");
+        Formats.checkSize(w,h);
         int[] px = new int[w * h];
         double scale = 255.0 / max;
         if (binary) {
             // 头部最后一个空白后即为二进制数据（nextToken 已消费单个分隔符）
             int bytesPer = max > 255 ? 2 : 1;
             int channels = color ? 3 : 1;
-            byte[] buf = new byte[w * h * channels * bytesPer];
-            int off = 0, n;
-            byte[] raw = pin.readAllBytes();
-            System.arraycopy(raw, 0, buf, 0, Math.min(buf.length, raw.length));
-            off = Math.min(buf.length, raw.length);
-            if (off < buf.length) throw new IOException("PPM 数据不完整");
-            int idx = 0;
+            var data = new DataInputStream(pin);
             for (int i = 0; i < px.length; i++) {
-                int r, g, b;
-                if (color) {
-                    r = val(buf, idx, bytesPer); idx += bytesPer;
-                    g = val(buf, idx, bytesPer); idx += bytesPer;
-                    b = val(buf, idx, bytesPer); idx += bytesPer;
-                } else {
-                    r = g = b = val(buf, idx, bytesPer); idx += bytesPer;
-                }
+                int r = readSample(data, bytesPer);
+                int g = channels == 3 ? readSample(data, bytesPer) : r;
+                int b = channels == 3 ? readSample(data, bytesPer) : r;
                 px[i] = Img.argb(255, clampScale(r, scale), clampScale(g, scale), clampScale(b, scale));
             }
         } else {
-            String all = new String(pin.readAllBytes(), StandardCharsets.US_ASCII);
-            String[] toks = all.replaceAll("#[^\\n]*", " ").trim().split("\\s+");
-            int channels = color ? 3 : 1;
-            if (toks.length < w * h * channels) throw new IOException("PPM 数据不完整");
-            int idx = 0;
             for (int i = 0; i < px.length; i++) {
-                if (color) {
-                    int r = Integer.parseInt(toks[idx++]);
-                    int g = Integer.parseInt(toks[idx++]);
-                    int b = Integer.parseInt(toks[idx++]);
-                    px[i] = Img.argb(255, clampScale(r, scale), clampScale(g, scale), clampScale(b, scale));
-                } else {
-                    int v = Integer.parseInt(toks[idx++]);
-                    int s = clampScale(v, scale);
-                    px[i] = Img.argb(255, s, s, s);
-                }
+                int r = Integer.parseInt(nextToken(pin));
+                int g = color ? Integer.parseInt(nextToken(pin)) : r;
+                int b = color ? Integer.parseInt(nextToken(pin)) : r;
+                px[i] = Img.argb(255, clampScale(r, scale), clampScale(g, scale), clampScale(b, scale));
             }
         }
         return Img.fromPixels(w, h, px);
     }
 
-    private static int val(byte[] buf, int idx, int bytesPer) {
-        if (bytesPer == 1) return buf[idx] & 0xFF;
-        return ((buf[idx] & 0xFF) << 8) | (buf[idx + 1] & 0xFF);
+    private static int readSample(DataInputStream input, int bytesPer) throws IOException {
+        return bytesPer == 1 ? input.readUnsignedByte() : input.readUnsignedShort();
     }
 
     private static int clampScale(int v, double scale) {
@@ -96,6 +74,7 @@ public final class PpmCodec {
         }
         if (c == -1) throw new EOFException("PPM 头提前结束");
         while (c != -1 && !Character.isWhitespace(c)) {
+            if (sb.length() >= 32) throw new IOException("PPM 数值过长");
             sb.append((char) c);
             c = in.read();
         }

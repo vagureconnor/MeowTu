@@ -89,9 +89,9 @@ public class GeometryPanel extends JPanel {
             if (pts.size() != 4) { frame.setStatus("透视点不足 4 个（当前 " + pts.size() + " 个）"); return; }
             Point2D[] quad = new Point2D[4];
             for (int i = 0; i < 4; i++) quad[i] = new Point2D.Double(pts.get(i).x, pts.get(i).y);
-            applyAll(img -> Geometry.perspective(img, quad), "透视矫正",
-                    (old, t) -> Geometry.perspectivePoint(quad, new Point2D.Double(t.x, t.y), old.width, old.height));
-            frame.canvas().clearPerspective();
+            if (applyAll(img -> Geometry.perspective(img, quad), "透视矫正",
+                    (old, t) -> Geometry.perspectivePoint(quad, new Point2D.Double(t.x, t.y), old.width, old.height)))
+                frame.canvas().clearPerspective();
         }));
         perspRow.add(btn("清除点", () -> frame.canvas().clearPerspective()));
         body.add(perspRow);
@@ -151,10 +151,16 @@ public class GeometryPanel extends JPanel {
         applyAll(fn, label, null);
     }
 
-    private void applyAll(java.util.function.Function<BufferedImage, BufferedImage> fn, String label,
-                          java.util.function.BiFunction<Dimension, TextObject, Point2D> textFn) {
-        frame.editor().transformAllLayers(fn, label, textFn);
+    private boolean applyAll(java.util.function.Function<BufferedImage, BufferedImage> fn, String label,
+                             java.util.function.BiFunction<Dimension, TextObject, Point2D> textFn) {
+        try {
+            frame.editor().transformAllLayers(fn, label, textFn);
+        } catch (IllegalArgumentException error) {
+            frame.setStatus(label + "失败：" + error.getMessage());
+            return false;
+        }
         frame.afterTransform();
         frame.setStatus(label + " 已应用（全部图层，文字位置同步）");
+        return true;
     }
 }

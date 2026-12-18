@@ -125,3 +125,8 @@
 - 包基于 4f58b79（蓝版纸面风），网页版逐项处理 100 项（智能输入否定/数值、调整层蒙版合成、工程校验、Worker 抠图/序列化、历史内存预算、移动端入口恢复、无障碍等），新增 cut-worker/project-worker 与 test/web-review.js、run_web.py。
 - Java：CompareShow 速度切换与居中、Editor 合成少复制、MainFrame/StudioHome 双示例（橘猫青橙/暮色湖畔黑金）。
 - 合并保留现行 PROGRESS 智能优化记录；web/ 补回 java.html 等缺失文件。
+
+## 2026-12-18 200项更新包合并（Chong 交来 MeowTu-200-Update.zip）
+- 包基于 9125ee6（蓝版纸面风+手机顶栏更多+否定句回话），未回退现行改动；200项中已实现71、专项通过47、部分处理16、待处理65（见 200项实施记录.md）。
+- 合并：网页新增 presets/workspace/archive 与 presets.css，app/engine/brush/nl/nledit 更新；Java Cutout/Editor/Geometry/MainFrame/ProjectIO/Formats/Geometry/PpmCodec 更新；新增三套网页断言与审查文档。
+- 验证：Java 编译、Smoke105/Pixel73/Preview/SmartOptimize 全过；网页 web-review 93、web-checklist 47、presets-review 18 三尺寸全过，零页面报错；桌面/手机截图确认蓝版纸面风与手机「更多」入口。

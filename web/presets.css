@@ -1,0 +1,13 @@
+.mt-presets { margin: 10px 0; border: 1px solid var(--line); border-radius: 6px; }
+.mt-presets summary { padding: 8px 10px; cursor: pointer; }
+.mt-presets-panel, .mt-filter-controls { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.mt-presets-panel { padding: 0 9px 9px; }
+.mt-presets-panel input, .mt-presets-panel select, .mt-filter-controls input, .mt-filter-controls select {
+  min-width: 0; max-width: 100%; padding: 5px;
+}
+.mt-presets-panel input[aria-label="预设名称"], .mt-presets-panel input[aria-label="名称"] { width: 9em; }
+.mt-presets-panel p { width: 100%; margin: 0; }
+.mt-presets-panel p:empty { display: none; }
+.mt-filter-controls { margin-bottom: 6px; }
+.mt-filter-controls input { flex: 1; }
+#filterGrid .filter-btn[hidden] { display: none; }

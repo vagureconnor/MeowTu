@@ -105,8 +105,10 @@ public class Editor {
         final List<Layer> layers;
         final int activeIdx;
         final List<TextObject> texts;
+        final BufferedImage original;
         final String label; // 到达这一状态的操作名（历史面板显示）
-        State(List<Layer> layers, int activeIdx, List<TextObject> texts, String label) {
+        State(List<Layer> layers, int activeIdx, List<TextObject> texts, String label, BufferedImage original) {
+            this.original = original;
             this.layers = layers; this.activeIdx = activeIdx; this.texts = texts;
             this.label = label == null ? "编辑" : label;
         }
@@ -114,6 +116,8 @@ public class Editor {
 
     private final List<Layer> layers = new ArrayList<>();
     private int activeIdx = -1;
+    private BufferedImage original;
+    public BufferedImage original() { return original; }
     private final List<TextObject> texts = new ArrayList<>();
     private int layerSeq = 0;
     private final Deque<State> undoStack = new ArrayDeque<>();
@@ -145,6 +149,7 @@ public class Editor {
     // ---------- 载入 ----------
     /** 载入新图（打开/示例图）：单图层文档，清历史与全部状态。 */
     public void setFreshImage(BufferedImage img) {
+        original = img;
         layers.clear();
         texts.clear();
         undoStack.clear();
@@ -446,15 +451,26 @@ public class Editor {
     }
 
     // ---------- 快照 / 检查点 ----------
+    Editor copyForFileTask() {
+        State state = snapshotState();
+        Editor copy = new Editor();
+        copy.layers.addAll(state.layers);
+        copy.texts.addAll(state.texts);
+        copy.activeIdx = state.activeIdx;
+        copy.original = state.original;
+        return copy;
+    }
+
     private State snapshotState() {
         List<Layer> ls = new ArrayList<>();
         for (Layer l : layers) ls.add(l.copy());
         List<TextObject> ts = new ArrayList<>();
         for (TextObject t : texts) ts.add(t.copy());
-        return new State(ls, activeIdx, ts, currentLabel);
+        return new State(ls, activeIdx, ts, currentLabel, original);
     }
 
     private void restoreState(State s) {
+        original = s.original;
         layers.clear();
         for (Layer l : s.layers) layers.add(l.copy());
         activeIdx = Math.max(0, Math.min(s.activeIdx, layers.size() - 1));
@@ -466,7 +482,23 @@ public class Editor {
 
     private void pushUndo(State s) {
         undoStack.push(s);
-        while (undoStack.size() > HISTORY_MAX) undoStack.removeLast();
+        var seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<BufferedImage,Boolean>());
+        long bytes = 0;
+        int kept = 0;
+        for (State state : undoStack) {
+            if (kept == HISTORY_MAX) break;
+            if (state.original != null && seen.add(state.original))
+                bytes += 4L * state.original.getWidth() * state.original.getHeight();
+            for (Layer layer : state.layers) {
+                if (layer.canvas != null && seen.add(layer.canvas))
+                    bytes += 4L * layer.canvas.getWidth() * layer.canvas.getHeight();
+                if (layer.mask != null && seen.add(layer.mask))
+                    bytes += 4L * layer.mask.getWidth() * layer.mask.getHeight();
+            }
+            if (bytes > 256L * 1024 * 1024 && kept > 0) break;
+            kept++;
+        }
+        while (undoStack.size() > kept) undoStack.removeLast();
     }
 
     /** 活动层可实时调整字段的签名（参数/曲线/滤镜/LUT/可见性等），供检查点比较。 */
@@ -716,16 +748,24 @@ public class Editor {
                                    java.util.function.BiFunction<java.awt.Dimension, TextObject, java.awt.geom.Point2D> textFn) {
         if (layers.isEmpty()) return;
         java.awt.Dimension oldSize = getSize();
+        List<BufferedImage> pixels = new ArrayList<>(layers.size());
+        List<BufferedImage> masks = new ArrayList<>(layers.size());
+        List<java.awt.geom.Point2D> anchors = new ArrayList<>(texts.size());
+        for (Layer layer : layers) {
+            pixels.add(layer.canvas == null ? null : fn.apply(layer.canvas));
+            masks.add(layer.mask == null ? null : fn.apply(layer.mask));
+        }
+        if (textFn != null) for (TextObject text : texts) anchors.add(textFn.apply(oldSize, text));
         pushUndo(snapshotState());
         redoStack.clear();
         currentLabel = label;
-        for (Layer l : layers) {
-            if (l.canvas != null) l.canvas = fn.apply(l.canvas);
-            if (l.mask != null) l.mask = fn.apply(l.mask);
+        for (int i=0; i<layers.size(); i++) {
+            layers.get(i).canvas = pixels.get(i);
+            layers.get(i).mask = masks.get(i);
         }
-        if (textFn != null) for (TextObject t : texts) {
-            java.awt.geom.Point2D p = textFn.apply(oldSize, t);
-            if (p != null) { t.x = p.getX(); t.y = p.getY(); }
+        for (int i=0; i<anchors.size(); i++) {
+            var point = anchors.get(i);
+            if (point != null) { texts.get(i).x = point.getX(); texts.get(i).y = point.getY(); }
         }
         settle();
     }
@@ -744,6 +784,10 @@ public class Editor {
 
     /** 以完整文档状态替换当前文档（打开工程用，一步可撤销，标签语义由调用方负责）。 */
     public void replaceDocument(List<Layer> newLayers, int newActive, List<TextObject> newTexts) {
+        replaceDocument(newLayers, newActive, newTexts, null);
+    }
+
+    public void replaceDocument(List<Layer> newLayers, int newActive, List<TextObject> newTexts, BufferedImage baseOriginal) {
         if (!layers.isEmpty()) pushUndo(snapshotState());
         redoStack.clear();
         currentLabel = "打开工程";
@@ -761,6 +805,7 @@ public class Editor {
         activeIdx = Math.max(0, Math.min(newActive, layers.size() - 1));
         texts.clear();
         if (newTexts != null) for (TextObject t : newTexts) texts.add(t.copy());
+        original = baseOriginal != null ? baseOriginal : bakeCurrent();
         settle();
     }
 

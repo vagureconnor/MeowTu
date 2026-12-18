@@ -14,6 +14,8 @@ public final class Geometry {
     /** 通用逆映射重采样。 */
     public static BufferedImage remap(BufferedImage src, int w2, int h2, Mapper m) {
         int w = src.getWidth(), h = src.getHeight();
+        try { Formats.checkSize(w2,h2); }
+        catch (java.io.IOException error) { throw new IllegalArgumentException(error.getMessage(), error); }
         int[] sp = Img.pixels(src);
         int[] dp = new int[w2 * h2];
         double[] s = new double[2];
@@ -109,6 +111,19 @@ public final class Geometry {
      * 输出为包围该四边形的正视图，尺寸取对边较大者。
      */
     public static BufferedImage perspective(BufferedImage src, Point2D[] quad) {
+        if (quad == null || quad.length != 4)
+            throw new IllegalArgumentException("透视矫正需要四角");
+        double direction = 0;
+        for (int i=0; i<4; i++) {
+            Point2D a=quad[i], b=quad[(i+1)%4], c=quad[(i+2)%4];
+            if (a == null || b == null || c == null)
+                throw new IllegalArgumentException("透视矫正需要四角");
+            double cross = (b.getX()-a.getX())*(c.getY()-b.getY()) -
+                    (b.getY()-a.getY())*(c.getX()-b.getX());
+            if (!Double.isFinite(cross) || Math.abs(cross) < 1e-7 || i>0 && direction*cross<0)
+                throw new IllegalArgumentException("请依次选择不重合的左上、右上、右下、左下四角");
+            direction = cross;
+        }
         double wTop = quad[0].distance(quad[1]), wBot = quad[3].distance(quad[2]);
         double hLeft = quad[0].distance(quad[3]), hRight = quad[1].distance(quad[2]);
         // 角点是像素中心：跨度为 dist 时像素数是 dist+1（全幅恒等四边形不得少 1px）
@@ -139,6 +154,8 @@ public final class Geometry {
             for (int r = col + 1; r < 8; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
             double[] tmp = A[col]; A[col] = A[piv]; A[piv] = tmp;
             double d = A[col][col];
+            if (Math.abs(d) < 1e-10 || !Double.isFinite(d))
+                throw new IllegalArgumentException("四角无法组成有效的透视变换");
             for (int j = col; j < 9; j++) A[col][j] /= d;
             for (int r = 0; r < 8; r++) {
                 if (r == col) continue;
@@ -178,8 +195,9 @@ public final class Geometry {
                 new Point2D.Double(w2 - 1, h2 - 1), new Point2D.Double(0, h2 - 1) };
         double[][] H = homography(quad, dst);
         double den = H[2][0] * p.getX() + H[2][1] * p.getY() + H[2][2];
-        return new Point2D.Double((H[0][0] * p.getX() + H[0][1] * p.getY() + H[0][2]) / den,
-                (H[1][0] * p.getX() + H[1][1] * p.getY() + H[1][2]) / den);
+        double x = (H[0][0] * p.getX() + H[0][1] * p.getY() + H[0][2]) / den;
+        double y = (H[1][0] * p.getX() + H[1][1] * p.getY() + H[1][2]) / den;
+        return Double.isFinite(x) && Double.isFinite(y) ? new Point2D.Double(x,y) : null;
     }
 
     /** 波浪扭曲：amp 振幅(px)，period 波长(px)，vertical=true 时波纹沿竖直方向传播。 */
