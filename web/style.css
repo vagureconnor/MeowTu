@@ -981,3 +981,10 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 
 #soloLayerPreview { position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#eee }
 #soloLayerPreview[hidden] { display:none }
+
+/* 手机硬伤修复 2026-12-19 */
+@media(max-width:760px){
+  #statusbar .help-btn{display:none}
+  #app .tabs{overflow-x:hidden}
+  #app .tabs .tab{flex:1 1 0;min-width:0;padding:8px 0;font-size:13px}
+}

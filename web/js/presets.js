@@ -472,17 +472,6 @@
     return new Blob([...chunks, ...directory, end.buffer], { type: 'application/zip' });
   }
 
-  $('#batchClear').after(action('下载结果 ZIP', async () => {
-    const links = Array.from($('#batchResult').querySelectorAll('a[download]')).filter(
-      link => link.href.startsWith('blob:'));
-    if (!links.length) throw Error('没有可打包的批量结果');
-    if (links.length > 1000) throw Error('ZIP 最多支持 1000 张，请缩小批次');
-    setStatus('正在整理 ' + links.length + ' 张图片');
-    const archive = await zipResults(links);
-    downloadBlob(archive, expDefaultName() + '-batch.zip');
-    setStatus('已请求下载 ZIP，共 ' + links.length + ' 张图片');
-  }));
-
   const dpi = input('打印密度 DPI', { type: 'number', min: '1', max: '2400', value: '300' });
   const printSize = node('output', '', { 'aria-live': 'polite' });
   const updatePrint = () => {

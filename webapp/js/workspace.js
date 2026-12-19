@@ -5,6 +5,7 @@
   let settings;
   try { settings = JSON.parse(localStorage.getItem(settingsKey)) || {}; }
   catch { settings = {}; }
+  if (settings.recovery === undefined) settings.recovery = true; // 自动保存恢复点默认开
   const save = () => {
     try { localStorage.setItem(settingsKey, JSON.stringify(settings)); }
     catch { setStatus('浏览器无法保存工作区偏好'); }
@@ -137,6 +138,7 @@
     })));
   document.body.append(help);
   const helpButton = button('快捷键', () => help.showModal());
+  helpButton.classList.add('help-btn');
   $('#statusbar').append(helpButton);
 
   const readout = el('output','',{id:'pixelReadout',hidden:''});
