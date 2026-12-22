@@ -138,3 +138,8 @@
 
 ## 2026-12-22 示例图更换（Chong 提供橘猫方图）
 - 示例图换为 Chong 上传的橘猫方图 1206×1206（244,197 字节）：网页 webapp/assets/sample-cat.jpg 与 web 镜像、Java SamplePhoto.java Base64 内嵌同步同一张，署名「Chong 提供」。
+
+## 2026-12-22 Complete_1 完整版替换（Chong 交来 MeowTu-Complete_1.zip）
+- 包基于 Workspace-Fixes 前后状态、未含示例图更换与 12-19 手机四修复中的三项；合并时补回：示例图保持 Chong 橘猫方图（网页/Java/署名）、自动保存恢复点默认开、手机隐藏快捷键按钮、8 标签首屏均分。PROGRESS 保留现行版追加本记录（包内版缺 200 项后记录）。
+- 改动（网页）：新增蒙版编辑器（mask-editor/mask-shapes：画笔/线性/径向渐变/颜色范围/亮度范围/矩形/椭圆/套索、添加/减去/相交、羽化、颜色填充、工程往返）；「图层与蒙版」改「蒙版」页、图层管理折叠；一句话修图并入调节页（智能优化下方）+ 内置效果预设（nl-presets，光线/色彩/风格）；智能优化整图一次；删自定义配方收藏/批量 ZIP 入口（只留内置效果）；新增《蒙版演示与操作.md》。Java 源码除示例图外与现行一致。
+- 验证：Java 编译+Smoke105/Pixel73/Preview/SmartOptimize 全过（PixelTest 示例图断言改 1206×1206），JAR 709,667 字节；网页 web-review 105、web-checklist 47、presets-review 16 三尺寸全过零报错；桌面/手机 390 效果实测示例图、蒙版工具、一句话预设正常，手机 8 标签首屏全露（右缘 388）、快捷键隐藏。

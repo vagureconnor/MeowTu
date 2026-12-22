@@ -337,6 +337,7 @@ if (editor && typeof editor.on === 'function') {
 let currentTab = 'adjust';
 function switchTab(name) {
   // 切标签即退出选框/透视/变换模式，不留确认条与残影（选框模式切不出去的修复）
+  if (mode === 'mask' && name !== 'layers') window.MTMaskEditor?.stop();
   if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
   else if (mode === 'transform') exitTransform(false);
   currentTab = name;
@@ -759,7 +760,7 @@ function drawOverlay() {
   const cr = editorCanvas.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
   const ox = (cr.left - wr.left) / view.s * dpr, oy = (cr.top - wr.top) / view.s * dpr;
   const sx = cr.width / view.s / sz.w * dpr, sy = cr.height / view.s / sz.h * dpr;
-  window.MTWorkspace?.drawMask(ctx, ox, oy, sz.w*sx, sz.h*sy);
+  window.MTMaskEditor?.draw(ctx,ox,oy,sx,sy,dpr);
   drawSelAnts(ctx, ox, oy, sx, sy, sz);
   drawSelDraft(ctx, ox, oy, sx, sy, dpr);
   drawBrushOverlay(ctx, ox, oy, sx, sy, dpr);
@@ -1212,46 +1213,41 @@ function describeInstruction() {
   const box = $('#nlRead');
   const text = $('#nlInput').value.trim();
   nlParsed = null;
-  if (!text) { box.innerHTML = '<p class="hint">输入后这里会先列出我理解的动作，点「执行修图」才真正改图。</p>'; return; }
+  if (!text) { box.textContent = '输入或选择内置效果，确认识别结果后点击「应用到全图」。'; return; }
   if (!window.MTNL) { box.innerHTML = '<p class="nl-bad">解析模块未就绪，请刷新页面重试。</p>'; return; }
-  const r = window.MTNL.parseInstruction(text);
-  nlParsed = r;
-  const lines = window.MTNLEdit.describe(r);
-  if(r.ops.some(o=>o.region!=='global')) lines.push('区域效果将写入像素，可整体撤销。肤色和背景按颜色或中心位置估算，请检查边缘。');
-  const esc = v => String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
-  let html = '';
-  if (lines.length) html += '<ul>' + lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>';
-  if (r.negated && r.negated.length) html += '<p class="nl-ex">听懂了：不' + r.negated.map(esc).join('、不') + '，保持不变。</p>';
-  if (r.unsupported.length) html += '<p class="nl-bad">这些暂时做不了：' + r.unsupported.map(esc).join('、') + '</p>';
-  if (r.unknown.length) html += '<p class="nl-ex">没听懂：「' + r.unknown.map(esc).join('」「') + '」</p>';
-  if(r.unsupported.some(v=>/取消|去掉|恢复|还原/.test(v)) && !r.unsupported.some(v=>/水印|去掉背景/.test(v)))
-    html+='<p class="nl-ex">区域效果无法单独重置，请使用撤销或历史记录。</p>';
-  if (!lines.length && !r.unsupported.length && !(r.negated && r.negated.length)) {
-    html += '<p class="nl-ex">没太听懂，可以试试：「让天空更蓝」「照片太暗了」「背景虚化，人物亮一点」「来点电影感」。</p>';
-  } else if (!lines.length && r.unsupported.length) {
-    html += '<p class="nl-ex">这句里能做的暂时都还做不了，换个说法试试。</p>';
+  const result = MTNLEdit.globalInstruction(MTNL.parseInstruction(text),text);
+  nlParsed = result;
+  const lines = MTNLEdit.describe(result);
+  box.replaceChildren();
+  if (lines.length) {
+    const list = document.createElement('ul');
+    for (const line of lines) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      list.append(item);
+    }
+    box.append(list);
   }
-  box.innerHTML = html;
+  function note(message) {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = message;
+    box.append(paragraph);
+  }
+  if(result.negated?.length) note('保持不变：'+result.negated.join('、'));
+  if(result.unsupported?.length) note('此指令无法用于整体调节：'+result.unsupported.join('、'));
+  if(result.local?.length) note('局部调整请在「蒙版」面板完成。');
+  if(result.unknown?.length) note('未识别：'+result.unknown.join('、'));
+  if(!lines.length && !box.childElementCount) note('选一个内置效果，或输入明确的全图调整。');
 }
 $('#nlInput').addEventListener('input', nlDescribe);
-$('#btnNLGo').addEventListener('click', async () => {
+$('#btnNLGo').addEventListener('click', () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
-  if (!nlParsed) nlDescribe();
-  const r = nlParsed;
-  if (r && !r.ops.length && r.negated && r.negated.length && !r.unsupported.length) {
-    setStatus('听懂了：不' + r.negated.join('、不') + '，已保持不变'); return;
-  }
-  if (!r || (!r.ops.length && !r.unsupported.length)) { setStatus('没听懂这句，看看下面的示例换个说法'); return; }
-  if (!r.ops.length) { setStatus('这些暂时做不了：' + r.unsupported.join('、')); return; }
-  let res;
-  try { res = await withBusy('一句话修图中…', () => window.MTNLEdit.apply(editor, r)); } catch(e) { setStatus('修图失败：'+e.message); return; }
-  let msg = '一句话修图完成：执行了 ' + res.done + ' 项';
-  if (res.skippedRegions) msg += '，跳过 '+res.skippedRegions+' 个未识别到内容的区域';
-  if (res.skipped) msg += '；有 ' + res.skipped + ' 组区域调整需要像素图层，已跳过';
-  if(res.baked) msg+='；区域效果已写入像素，可撤销';
-  if (r.negated && r.negated.length) msg += '；按你说的没动：不' + r.negated.join('、不');
-  if (r.unsupported.length) msg += '；做不了的：' + r.unsupported.join('、');
-  afterOp(msg);
+  nlDescribe();
+  const parsed = nlParsed;
+  if (!parsed?.ops.length) {setStatus(parsed?.local?.length ? '请在蒙版面板进行局部调整' : '请先输入可执行的整体调整');return;}
+  try {
+    if(editor.applyWholeImageInstruction(parsed))afterOp('已应用整体修图，可在历史记录中撤销');
+  } catch(error) {setStatus('修图失败：'+error.message);}
 });
 
 /* ---------------- 调节：13 个滑杆 ---------------- */
@@ -1974,23 +1970,19 @@ let adjDragging = false;
 $('#btnSmart').addEventListener('click', () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (!window.MTAdjust || !editor || typeof editor.getHistogram !== 'function') { setStatus('优化模块未就绪'); return; }
-  if(editor.wasAutoOptimized()){setStatus('当前图层已智能优化，可撤销后重试');return;}
+  if(editor.wasAutoOptimized()){setStatus('当前照片已智能优化，可撤销后重试');return;}
   const d = window.MTAdjust.autoOptimize(editor.getHistogram());
   const labels = {};
   for (const a of ADJUST) labels[a.key] = a.label;
   const parts = [];
   const merged = {};
-  const cur = editor.getAdjust();
   for (const k in d) {
     if (Math.abs(d[k]) < (k === 'exposure' ? 0.02 : 0.6)) continue; // 太小的不动也不报
-    merged[k] = (cur[k] || 0) + d[k];
+    merged[k] = d[k];
     parts.push(labels[k] + ' ' + (d[k] > 0 ? '+' : '') + (k === 'exposure' ? d[k].toFixed(2) : Math.round(d[k])));
   }
   if (!parts.length) { setStatus('画面已经不错，不用优化'); return; }
-  editor.beginOp('智能一键优化');
-  editor.setAutoOptimized();
-  editor.setAdjust(merged);
-  editor.endOp();
+  editor.applyWholeImageOptimize(merged);
   bumpChange();
   syncUIFromEngine();
   refresh();
@@ -2925,7 +2917,7 @@ if (btnMore) {
   document.addEventListener('focusin',e=>{if(!actions.contains(e.target))closeMore();});
 }
 
-/* ---------------- 修图配方（.meowtu-recipe：只存层状态不存像素） ---------------- */
+/* ---------------- 文件下载 ---------------- */
 function downloadBlob(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -2935,186 +2927,7 @@ function downloadBlob(blob, name) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-async function fileToCanvas(file) {
-  await editor.checkImageHeader(file);
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      if(img.naturalWidth>16384 || img.naturalHeight>16384 || img.naturalWidth*img.naturalHeight>32000000){
-        URL.revokeObjectURL(url); reject(Error('图片尺寸过大'));return;
-      }
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth; c.height = img.naturalHeight;
-      c.getContext('2d').drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      resolve(c);
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片读取失败')); };
-    img.src = url;
-  });
-}
-async function readRecipeFile(file) {
-  if (file.size > 32*1024*1024) throw Error('配方文件超过 32 MiB');
-  let obj = null;
-  try { obj = JSON.parse(await file.text()); } catch (e) { /* 下面统一报损坏 */ }
-  if (!obj || obj.format !== window.MT.recipe.format) throw new Error('这不是喵图配方文件');
-  if (obj.version !== window.MT.recipe.version) throw new Error('配方文件版本不受支持（版本 ' + obj.version + '）');
-  if (!Array.isArray(obj.layers) || !obj.layers.length) throw new Error('配方文件已损坏，无法打开');
-  return obj;
-}
-$('#btnRecipeSave').addEventListener('click', () => {
-  if (!editor) { setStatus('编辑引擎未就绪'); return; }
-  if (!hasImg()) { setStatus('先打开一张图片'); return; }
-  const recipe = editor.exportRecipe();
-  if (!recipe) { setStatus('保存配方失败'); return; }
-  const name = expDefaultName() + '.meowtu-recipe';
-  downloadBlob(new Blob([JSON.stringify(recipe)], { type: 'application/json' }), name);
-  const maskN = recipe.layers.filter(l => l.mask).length;
-  setStatus('已请求下载配方 ' + name + '（共 ' + recipe.layers.length + ' 层状态' + (maskN ? '，含 ' + maskN + ' 个蒙版' : '') + '）');
-});
-let recipeInputMode = 'apply';   // 'apply' 套到当前图 | 'batch' 先收配方再选图
-let batchRecipe = null;
-$('#btnRecipeApply').addEventListener('click', () => {
-  if (!hasImg()) { setStatus('先打开一张图片'); return; }
-  recipeInputMode = 'apply';
-  $('#recipeInput').click();
-});
-$('#btnRecipeBatch').addEventListener('click', () => {
-  if (batchRecipe) { $('#batchInput').click(); return; }
-  recipeInputMode = 'batch';
-  setStatus('先选一个配方文件，再选要批量处理的图片');
-  $('#recipeInput').click();
-});
-$('#recipeInput').addEventListener('change', async e => {
-  const f = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (!f) return;
-  let recipe = null;
-  try { recipe = await readRecipeFile(f); }
-  catch (err) { setStatus('配方打开失败：' + (err && err.message ? err.message : '文件无效')); return; }
-  if (recipeInputMode === 'batch') {
-    if (recipe.layers.length !== 1) {
-      setStatus('批量套用只支持单层配方，这个配方有 ' + recipe.layers.length + ' 层，已取消');
-      return;
-    }
-    batchRecipe = recipe;
-    $('#recipeInfo').textContent = '已载入配方：' + f.name + '（单层），点「批量套用」可继续换图。';
-    setStatus('配方已载入，再选要批量处理的图片');
-    $('#batchInput').click();
-    return;
-  }
-  let applied = null;
-  const ok = await call(async () => { applied = await editor.applyRecipe(recipe); return applied; }, '应用配方失败');
-  if (ok) {
-    bumpChange();
-    const metas = editor.getLayers();
-    setStatus('已应用配方（套了 ' + Math.min(recipe.layers.length, metas.length) + ' 层' +
-      (applied && applied.masks ? '，含 ' + applied.masks + ' 个图层蒙版' : '') +
-      (applied && applied.legacyMasks ? '；这是旧配方，不含蒙版，当前蒙版未改动' : '') +
-      (recipe.layers.length > metas.length ? '；配方共 ' + recipe.layers.length + ' 层，多出的已忽略' : '') + '）');
-    refresh();
-  }
-});
-$('#batchInput').addEventListener('change', async e => {
-  const files = Array.from(e.target.files || []);
-  e.target.value = '';
-  if (!files.length || !batchRecipe) return;
-  await runBatch(files);
-});
-let batchBusy=false, batchStop=false, batchPaused=false;
-const batchResults=$('#batchResult');
-const batchEntries=[];
-const batchNaming=$('#batchNaming');
-function batchFilename(source,index,mode,date) {
-  const base=source.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g,'_').trim()||'meowtu';
-  if (mode==='sequence')return String(index).padStart(3,'0')+'-'+base+'.png';
-  if (mode==='date')return date+'-'+base+'.png';
-  return base+'-recipe.png';
-}
-function showBatchNaming() {
-  const sample=batchFilename('照片.jpg',1,batchNaming.value,new Date().toLocaleDateString('sv-SE'));
-  $('#batchNamingExample').textContent='例如 '+sample+'。ZIP 自动区分重名。';
-}
-batchNaming.onchange=showBatchNaming;
-showBatchNaming();
-$('#batchZip').onclick=async event=>{
-  const button=event.currentTarget;
-  button.disabled=true;
-  try {
-    const archive=await MTArchive.zip(batchEntries.slice());
-    downloadBlob(archive,'meowtu-batch.zip');
-    setStatus('已请求下载批量 ZIP');
-  } catch(error) {setStatus(error.message);}
-  finally{button.disabled=false;}
-};
-function clearBatchResults() {
-  if(batchBusy)return;
-  batchResults.querySelectorAll('a').forEach(a=>URL.revokeObjectURL(a.href));
-  batchResults.replaceChildren();
-  batchEntries.length=0;
-}
-$('#batchClear').onclick=clearBatchResults;
-window.addEventListener('pagehide',event=>{if(!event.persisted)clearBatchResults();});
-const batchPause=$('#batchPause');
-batchPause.onclick=()=>{
-  batchPaused=!batchPaused;
-  batchPause.textContent=batchPaused?'继续':'暂停';
-};
-async function runBatch(files,recipe=batchRecipe,retryMode=false) {
-  if(batchBusy)return;
-  if(!retryMode)clearBatchResults();
-  batchBusy=true;batchStop=false;batchPaused=false;
-  const failed=[], errors=[], panel=batchResults;
-  const naming=batchNaming.value, date=new Date().toLocaleDateString('sv-SE');
-  batchPause.hidden=false;
-  batchPause.textContent='暂停';
-  $('#batchClear').disabled=true;
-  $('#batchStop').hidden=false;
-  let done=0, processed=0;
-  for(const f of files){
-    while(batchPaused&&!batchStop) await new Promise(resolve=>setTimeout(resolve,150));
-    if(batchStop)break;
-    processed++;
-    setStatus('批量处理中 ' + processed + '/' + files.length + '：' + f.name);
-    try {
-      const cv = await fileToCanvas(f);
-      const ed2 = window.MT.createEditor(document.createElement('canvas'));
-      ed2.loadCanvas(cv);
-      await ed2.applyRecipe(recipe);
-      const blob = await ed2.exportBlob({ format: 'png' });
-      const link=document.createElement('a');
-      link.href=URL.createObjectURL(blob);
-      link.download=batchFilename(f.name,processed,naming,date);
-      link.textContent='下载 '+link.download;
-      batchEntries.push({name:link.download,blob});
-      panel.append(link,document.createElement('br'));
-      link.click();
-      done++;
-    } catch(err){
-      failed.push(f);
-      errors.push(f.name+' · '+err.message);
-      panel.append(document.createTextNode(errors[errors.length-1]),document.createElement('br'));
-    }
-    await new Promise(r=>setTimeout(r,120));
-  }
-  batchBusy=false; $('#batchStop').hidden=true; batchPause.hidden=true;
-  $('#batchClear').disabled=false;
-  if(errors.length) {
-    const log=document.createElement('button');
-    log.textContent='下载本次失败明细';
-    log.onclick=()=>downloadBlob(new Blob([errors.join('\n')],{type:'text/plain;charset=utf-8'}),'meowtu-batch-errors.txt');
-    panel.append(log);
-  }
-  if(failed.length){
-    const retry=document.createElement('button');retry.textContent='重试失败项';
-    retry.onclick=()=>{retry.remove();runBatch(failed,recipe,true);};panel.append(retry);
-  }
-  setStatus((batchStop?'已停止':'批量完成')+'，处理 '+processed+'/'+files.length+'，成功 '+done+'，失败 '+failed.length+'。若下载被拦截，请点列表下载');
-}
-$('#batchStop').onclick=()=>{batchStop=true;};
-
-/* ---------------- 导出对话框/* ---------------- 导出对话框（构成参考 PhotoCraft Export As：格式/质量/
+/* ---------------- 导出对话框（构成参考 PhotoCraft Export As：格式/质量/
    尺寸（比例或指定宽度）/文件名/体积预估；预估按当前设置编码缩略图，
    设置变化防抖重估。对话框导出会更新 lastExport，Ctrl+S 快速保存随之走） ---------------- */
 let expTimer = null;

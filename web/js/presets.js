@@ -5,7 +5,7 @@
   const storageKey = 'meowtu-presets-v1';
   const maxLibrarySize = 2 * 1024 * 1024;
   const maxPerGroup = 12;
-  const presetGroups = ['recipes', 'curves', 'filters', 'luts', 'brushes', 'text', 'recentFilters'];
+  const presetGroups = ['curves', 'filters', 'luts', 'brushes', 'text', 'recentFilters'];
   let library = Object.fromEntries(presetGroups.map(group => [group, []]));
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey));
@@ -23,7 +23,7 @@
     const updated = { ...library, [group]: list };
     const serialized = JSON.stringify(updated);
     if (new Blob([serialized]).size > maxLibrarySize)
-      throw Error('预设库最多 2 MiB，请删除较大的旧预设或导出配方文件');
+      throw Error('预设库最多 2 MiB，请删除较大的旧预设后重试');
     library = updated;
     try {
       localStorage.setItem(storageKey, serialized);
@@ -112,28 +112,6 @@
     ], anchor);
     render();
   }
-
-  namedPresets({
-    key: 'recipes', page: 'smart', title: '配方收藏', anchor: $('#recipeInfo'),
-    capture() {
-      requireImage();
-      return editor.exportRecipe();
-    },
-    describe(recipe) {
-      const layers = recipe.layers;
-      if (!Array.isArray(layers)) return '配方无效';
-      const current = editor.getLayers();
-      const matched = Math.min(layers.length, current.length);
-      const masks = layers.slice(0, matched).filter(layer => layer?.mask).length;
-      return '从底层起按顺序套用 ' + matched + ' 层（共 ' + layers.length +
-        ' 层配方），替换所匹配图层的效果与蒙版，其中含 ' + masks + ' 张蒙版。';
-    },
-    async apply(recipe, name) {
-      requireImage();
-      const result = await editor.applyRecipe(recipe);
-      afterOp('已应用配方 ' + name + '，共 ' + result.applied + ' 层');
-    }
-  });
 
   namedPresets({
     key: 'curves', page: 'adjust', title: '曲线收藏', anchor: $('#curveCanvas'),
@@ -395,84 +373,6 @@
       return '已恢复选区';
     }
   }, value => value.w + ' × ' + value.h + ' px · 使用记录时的画布坐标');
-
-  // PNG 已压缩。ZIP 使用 store 模式，逐块计算 CRC32 并直接引用原 Blob。
-  const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
-    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
-    return value;
-  });
-
-  async function crc32(blob) {
-    let crc = 0xffffffff;
-    const reader = blob.stream().getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) return (crc ^ 0xffffffff) >>> 0;
-        for (const byte of value) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 0xff];
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  }
-
-  function zipRecord(length, signature) {
-    const header = new DataView(new ArrayBuffer(length));
-    header.setUint32(0, signature, true);
-    return header;
-  }
-
-  async function zipResults(links) {
-    const encoder = new TextEncoder();
-    const chunks = [], directory = [];
-    const used = new Set();
-    let offset = 0, directoryLength = 0;
-    const limit = 200 * 1024 * 1024;
-    for (const link of links) {
-      const response = await fetch(link.href);
-      if (!response.ok) throw Error('部分下载结果已失效，请重新处理');
-      const blob = await response.blob();
-      if (offset + blob.size > limit) throw Error('批量结果超过 200 MiB，请使用单张链接或缩小批次');
-      const stem = link.download.replace(/^\.+|\.png$/gi, '').replace(/[\/:*?"<>|]/g, '_') || '图片';
-      let candidate = stem + '.png', suffix = 2;
-      while (used.has(candidate.toLowerCase())) candidate = stem + ' (' + suffix++ + ').png';
-      used.add(candidate.toLowerCase());
-      const name = encoder.encode(candidate);
-      const crc = await crc32(blob);
-
-      const local = zipRecord(30, 0x04034b50);
-      local.setUint16(4, 20, true);             // ZIP 2.0
-      local.setUint16(6, 0x0800, true);         // 文件名 UTF-8
-      local.setUint16(12, 33, true);            // 1980-01-01 DOS 日期
-      local.setUint32(14, crc, true);
-      local.setUint32(18, blob.size, true);
-      local.setUint32(22, blob.size, true);
-      local.setUint16(26, name.length, true);
-
-      const entry = zipRecord(46, 0x02014b50);
-      entry.setUint16(4, 20, true);
-      entry.setUint16(6, 20, true);
-      entry.setUint16(8, 0x0800, true);
-      entry.setUint16(14, 33, true);
-      entry.setUint32(16, crc, true);
-      entry.setUint32(20, blob.size, true);
-      entry.setUint32(24, blob.size, true);
-      entry.setUint16(28, name.length, true);
-      entry.setUint32(42, offset, true);
-      chunks.push(local.buffer, name, blob);
-      directory.push(entry.buffer, name);
-      offset += local.byteLength + name.length + blob.size;
-      directoryLength += entry.byteLength + name.length;
-    }
-    const end = zipRecord(22, 0x06054b50);
-    end.setUint16(8, links.length, true);
-    end.setUint16(10, links.length, true);
-    end.setUint32(12, directoryLength, true);
-    end.setUint32(16, offset, true);
-    return new Blob([...chunks, ...directory, end.buffer], { type: 'application/zip' });
-  }
-
-
 
   const dpi = input('打印密度 DPI', { type: 'number', min: '1', max: '2400', value: '300' });
   const printSize = node('output', '', { 'aria-live': 'polite' });

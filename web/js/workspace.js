@@ -41,7 +41,6 @@
   const requireImage = () => {
     if (!hasImg()) throw Error('请先打开一张图片');
   };
-  const selectedLayer = () => editor.getLayers()[editor.getActiveLayerIndex()];
   const canvasOf = (w,h) => Object.assign(el('canvas'),{width:w,height:h});
   const png = canvas => new Promise((resolve,reject) => canvas.toBlob(blob => {
     if (blob) resolve(blob);
@@ -170,19 +169,6 @@
     setStatus('已取色 '+value+'，可应用到文字或画笔');
   },true);
 
-  const soloView=el('canvas','',{id:'soloLayerPreview',hidden:'','aria-label':'当前图层的独显预览'});
-  $('#canvasWrap').append(soloView);
-  let solo=false;
-  function updateSolo() {
-    soloView.hidden=!solo || !hasImg();
-    if(soloView.hidden)return;
-    const layer=selectedLayer(), source=editor.renderLayerCanvas(layer.id,true);
-    if(!source){soloView.hidden=true;return;}
-    const ratio=Math.min(1,1100/Math.max(source.width,source.height));
-    soloView.width=Math.max(1,Math.round(source.width*ratio));
-    soloView.height=Math.max(1,Math.round(source.height*ratio));
-    soloView.getContext('2d').drawImage(source,0,0,soloView.width,soloView.height);
-  }
   function overlayGuide(ctx,x,y,w,h,grid) {
     ctx.save();
     ctx.beginPath();
@@ -199,30 +185,8 @@
     }
     ctx.restore();
   }
-  function drawMask(ctx,x,y,w,h) {
-    if (!settings.maskOverlay) return;
-    const layer = selectedLayer();
-    const source = layer && editor.getLayerMaskCanvas(layer.id);
-    if (!source) return;
-    if (source !== drawMask.source || layer.maskRev !== drawMask.revision) {
-      const mini = canvasOf(Math.min(source.width,512),Math.min(source.height,512));
-      const g = mini.getContext('2d');
-      g.drawImage(source,0,0,mini.width,mini.height);
-      const pixels = g.getImageData(0,0,mini.width,mini.height);
-      for(let i=0;i<pixels.data.length;i+=4) {
-        const value = pixels.data[i];
-        pixels.data.set([235,42,67,Math.round((255-value)*.55)],i);
-      }
-      g.putImageData(pixels,0,0);
-      drawMask.source = source;
-      drawMask.revision = layer.maskRev;
-      drawMask.preview = mini;
-    }
-    ctx.drawImage(drawMask.preview,x,y,w,h);
-  }
   window.MTWorkspace = {
-    cropGuide(ctx,x,y,w,h) { if(settings.cropGrid) overlayGuide(ctx,x,y,w,h,true); },
-    drawMask
+    cropGuide(ctx,x,y,w,h) { if(settings.cropGrid) overlayGuide(ctx,x,y,w,h,true); }
   };
   const adjustTools = section('取样与曲线',
     button('从预览取色', () => { requireImage(); picking = true;setStatus('点击预览画布取色，Esc 取消'); }),
@@ -288,132 +252,6 @@
     if(event.key==='Escape'&&leveling){leveling=false;levelStart=null;setStatus('已取消水平校正');}
   });
 
-  let copiedMask;
-  attach('layers',section('蒙版剪贴板',
-    button('复制当前蒙版',()=>{
-      requireImage();
-      const src=editor.getLayerMaskCanvas(editor.getMaskTarget() ?? selectedLayer().id);
-      if(!src)throw Error('当前图层没有蒙版');
-      copiedMask=canvasOf(src.width,src.height);
-      copiedMask.getContext('2d').drawImage(src,0,0);
-      setStatus('已复制蒙版');
-    }),
-    button('粘贴并适配当前尺寸',()=>{
-      requireImage();
-      if(!copiedMask)throw Error('请先复制蒙版');
-      if(editor.pasteLayerMask(copiedMask))afterOp('已粘贴蒙版');
-    })));
-  const density=el('input','',{type:'number',min:0,max:100,'aria-label':'蒙版密度'});
-  const feather=el('input','',{type:'number',min:0,max:32,'aria-label':'蒙版羽化半径'});
-  const clip=el('input','',{type:'checkbox'});
-  const tag=el('input','',{type:'color','aria-label':'图层颜色标记'});
-  function labeled(text,input) {
-    const label=el('label',text+' ',{class:'field'});
-    label.append(input);
-    return label;
-  }
-  function setPresentation(key,value) {
-    requireImage();
-    if(editor.setLayerPresentation(key,value))afterOp('已更新图层外观');
-    else refreshPresentation();
-  }
-  function refreshPresentation() {
-    const layer=hasImg() && selectedLayer();
-    density.disabled=feather.disabled=!layer?.hasMask;
-    density.value=layer?.maskDensity ?? 100;
-    feather.value=layer?.maskFeather ?? 0;
-    clip.checked=!!layer?.clipped;
-    clip.disabled=!layer || editor.getActiveLayerIndex()===0;
-    tag.value=layer?.colorTag || '#8095b0';
-  }
-  clip.onchange=()=>setPresentation('clipped',clip.checked);
-  tag.onchange=()=>setPresentation('colorTag',tag.value);
-  attach('layers',section('图层外观',
-    labeled('剪贴到最近的下方像素层',clip),
-    labeled('颜色标记',tag),button('移除颜色标记',()=>setPresentation('colorTag','')),
-    labeled('蒙版密度 %',density),labeled('蒙版羽化 px',feather),
-    button('应用蒙版参数',()=>{
-      const values=[Number(density.value),Number(feather.value)];
-      if(!density.value||!feather.value||values[0]<0||values[0]>100||values[1]<0||values[1]>32)throw Error('密度应在 0 到 100，羽化应在 0 到 32');
-      setPresentation('maskDensity',values[0]);
-      setPresentation('maskFeather',values[1]);
-    })));
-  const searchLayer = el('input','',{type:'search',placeholder:'筛选图层名称','aria-label':'筛选图层名称'});
-  const matches = el('div','',{class:'workspace-list'});
-  const renderMatches = () => {
-    matches.replaceChildren();
-    if (!searchLayer.value.trim() || !hasImg()) return;
-    const term = searchLayer.value.toLocaleLowerCase();
-    editor.getLayers().forEach((layer,index) => {
-      if (layer.name.toLocaleLowerCase().includes(term))
-        matches.append(button(layer.name,()=>{
-          editor.setActiveLayer(index);onActiveLayerPicked();
-        }));
-    });
-  };
-  function onActiveLayerPicked() {
-    syncUIFromEngine();
-    drawOverlay();
-  }
-  searchLayer.oninput = renderMatches;
-  attach('layers',section('图层检查',
-    searchLayer,matches,button('切换当前像素层独显',()=>{
-      requireImage();
-      if(!solo && selectedLayer().kind!=='pixel')throw Error('请先选择像素图层');
-      solo=!solo;updateSolo();
-      setStatus(solo?'正在独显当前图层，导出仍使用完整文档':'已恢复全部图层预览');
-    }),toggle('maskOverlay','显示红色蒙版覆盖',drawOverlay),
-    button('导出当前层 PNG', async () => {
-      requireImage();
-      const canvas = editor.renderLayerCanvas(selectedLayer().id);
-      if (!canvas) throw Error('请选中像素图层');
-      const name = selectedLayer().name.replace(/[\\/:*?"<>|]/g,'_');
-      downloadBlob(await png(canvas),name+'.png');
-      setStatus('已请求下载图层');
-    })));
-  attach('select',section('透明度选区',
-    button('按当前层透明度选区', () => {
-      requireImage();
-      const source = editor.getLayerCanvas(selectedLayer().id);
-      if (!source) throw Error('请选中像素图层');
-      const alpha = new Uint8Array(source.width*source.height);
-      const ctx = source.getContext('2d');
-      for(let y=0;y<source.height;y+=128){
-        const rows=Math.min(128,source.height-y);
-        const data=ctx.getImageData(0,y,source.width,rows).data;
-        for(let i=3;i<data.length;i+=4)alpha[y*source.width+(i-3)/4]=data[i];
-      }
-      editor.selSetMask(alpha);drawOverlay();setStatus('已按图层透明度创建选区');
-    })));
-
-  let savedSelection;
-  attach('select',section('暂存选区',
-    button('暂存当前选区',()=>{
-      requireImage();
-      const mask=editor.selGetMask();
-      if(!mask) throw Error('请先建立选区');
-      savedSelection={mask,version:docVersion,...imgSize()};
-      setStatus('已暂存选区');
-    }),
-    ...Object.entries({'恢复':(_,b)=>b,'相加':Math.max,'相减':(a,b)=>Math.max(0,a-b),'相交':Math.min}).map(([label,combine])=>
-      button(label,()=>{
-        requireImage();
-        const {w,h}=imgSize();
-        if(savedSelection?.version!==docVersion || savedSelection.w!==w || savedSelection.h!==h)
-          throw Error('没有与当前文档尺寸匹配的暂存选区');
-        const mask=editor.selGetMask()||new Uint8Array(w*h);
-        for(let i=0;i<mask.length;i++)mask[i]=combine(mask[i],savedSelection.mask[i]);
-        editor.selSetMask(mask);
-        drawOverlay();
-      })),
-    button('平滑选区边缘',()=>{
-      requireImage();
-      const mask=editor.selGetMask();
-      if(!mask) throw Error('请先建立选区');
-      const {w,h}=imgSize();
-      editor.selSetMask(MTSelection.feather(mask,w,h,1));
-      drawOverlay();
-    })));
   const beforeLabel=el('input','',{type:'text',value:'原图',maxlength:'40','aria-label':'原图片标签'});
   const afterLabel=el('input','',{type:'text',value:'编辑后',maxlength:'40','aria-label':'编辑后图片标签'});
   async function comparison() {
@@ -472,7 +310,7 @@
   };
   background.onchange = () => { settings.background=background.value;save();applyBackground(); };
   applyBackground();
-  attach('layers',section('透明边缘背景',background));
+  $('#advancedLayers').append(section('透明边缘背景',background));
   const out = $('#expScale');
   for (const width of [640,1080,1920,2560])
     out.append(el('option','宽 '+width+' px',{value:'preset:'+width}));
@@ -524,13 +362,6 @@
     if (event.key === '[') input.stepDown(2);
     else input.stepUp(2);
     input.dispatchEvent(new Event('input',{bubbles:true}));
-  });
-  refreshPresentation();
-  editor?.on('state',()=>{
-    refreshPresentation();
-    renderMatches();
-    if(solo)requestAnimationFrame(updateSolo);
-    if (settings.maskOverlay) requestAnimationFrame(drawOverlay);
   });
 })();
 

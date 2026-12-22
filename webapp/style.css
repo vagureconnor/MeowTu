@@ -977,6 +977,33 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 #localMasks { margin-top:16px; padding-top:10px; border-top:1px solid var(--line) }
 #localMasks summary { cursor:pointer; font-weight:650; padding:8px 0 }
 
+.sentence-panel, #maskWorkspace { margin:12px 0; }
+.sentence-panel { padding:12px; border:1px solid var(--line); border-radius:9px; }
+.sentence-panel h2, .mask-heading h2 { margin:0; font-size:17px; }
+.sentence-panel textarea { width:100%; min-width:0; box-sizing:border-box; }
+.sentence-presets,.mask-tool-grid,.mask-area-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:6px 0 10px; }
+.sentence-presets button,.mask-tool-grid button { min-height:36px; line-height:1.15; padding:6px; }
+.mask-tool-grid [aria-pressed=true],.mask-item-name[aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent); color:var(--accent); }
+.mask-heading,.mask-rename,.mask-item { display:flex; align-items:center; gap:8px; }
+.mask-heading { justify-content:space-between; margin-bottom:10px; }
+.mask-list { display:grid; gap:5px; max-height:200px; overflow:auto; }
+.mask-item-name { border:1px solid var(--line); border-radius:5px; padding:4px; display:flex; gap:8px; flex:1; min-width:0; align-items:center; text-align:left; overflow-wrap:anywhere; }
+.mask-item-name canvas { width:42px; height:30px; display:block; flex:none; }
+.mask-overlay-toggle.field { display:flex; gap:8px; align-items:center; min-height:30px; margin-top:6px; }
+.mask-overlay-toggle.field input { order:-1; width:17px; height:17px; margin:0; accent-color:var(--accent); }
+.mask-edit-controls,.mask-tool-options,#advancedLayers { border-top:1px solid var(--line); margin-top:12px; padding-top:8px; }
+.mask-edit-controls h3,#maskWorkspace h3 { font-size:14px; margin:11px 0 6px; }
+.mask-edit-controls label.field,.mask-tool-options label.field { display:grid; grid-template-columns:70px minmax(45px,1fr) 36px; align-items:center; gap:5px; margin-top:6px; }
+.mask-edit-controls input[type=range],.mask-tool-options input[type=range] { height:30px; padding:0; margin:0; accent-color:var(--accent); }
+.mask-edit-controls input,.mask-tool-options input,.mask-rename input { min-width:0; width:100%; }
+.mask-edit-controls output { text-align:right; font-variant-numeric:tabular-nums; }
+.mask-settings summary { cursor:pointer; }
+.mask-rename { margin:6px 0; }
+.mask-rename input { min-height:36px; padding:0 8px; border:1px solid var(--line); border-radius:3px; }
+.mask-rename button { flex:none; }
+#advancedLayers summary { padding:4px 0; cursor:pointer; }
+#localMasks[hidden] { display:none!important; }
+
 /* 手机硬伤修复 2026-12-19 */
 @media(max-width:760px){
   #statusbar .help-btn{display:none}

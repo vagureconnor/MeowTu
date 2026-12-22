@@ -18,7 +18,7 @@ class Handler(h.SimpleHTTPRequestHandler):
    self.send_response(200);self.send_header('content-type','text/html');self.end_headers()
    self.wfile.write(('<body style="margin:0"><iframe style="border:0" src="/qa" width="%s" height="%s"></iframe>'%tuple(size.split(','))).encode());return
   if self.path!='/qa':return super().do_GET()
-  src=Path('index.html').read_text(encoding='utf8').replace('</body>',"<script>"+(base/'test'/scripts[suite]).read_text(encoding='utf8')+"\n</script><script>new MutationObserver(()=>fetch('/done',{method:'POST',body:document.body.dataset.result})).observe(document.body,{attributes:true,attributeFilter:['data-result']})</script></body>")
+  src=Path('index.html').read_text(encoding='utf8').replace('</body>',"<script>"+(base/'test'/scripts[suite]).read_text(encoding='utf8')+"\n</script><script>const sendResult=()=>{if(document.body.dataset.result)fetch('/done',{method:'POST',body:document.body.dataset.result});};new MutationObserver(sendResult).observe(document.body,{attributes:true,attributeFilter:['data-result']});sendResult()</script></body>")
   self.send_response(200);self.send_header("content-type","text/html;charset=utf-8");self.end_headers();self.wfile.write(src.encode())
  def do_POST(self):
   if self.path!='/done':return self.send_error(404)

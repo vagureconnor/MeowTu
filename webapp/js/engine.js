@@ -749,7 +749,7 @@
         blendMode: 'normal',
         mask: null,               // 灰度画布（文档尺寸，白=显示/黑=隐藏）；null = 无蒙版
         maskEnabled: true,
-        colorTag: "", clipped: false, autoOptimized:false, maskDensity: 100, maskFeather: 0,
+        colorTag: "", clipped: false, autoOptimized:false, scope:"", maskFill:null, maskDensity: 100, maskFeather: 0,
         maskRev: 1,               // 蒙版换代计数（UI 缩略图失效判断）
         _mb: null, _mbFor: null, _mbW: 0, _mbH: 0,  // 蒙版字节缓存（按尺寸）
         params: freshParams(),
@@ -890,7 +890,7 @@
           blendMode: L.blendMode, active: i === activeIdx, rev: L.rev,
           hasStyle: !!(L.style && typeof window !== 'undefined' && window.MTStyles && window.MTStyles.isActive(L.style)),
           hasMask: !!L.mask, maskEnabled: L.maskEnabled, maskRev: L.maskRev,
-          colorTag:L.colorTag, clipped:L.clipped, maskDensity:L.maskDensity, maskFeather:L.maskFeather,
+          colorTag:L.colorTag, clipped:L.clipped, maskDensity:L.maskDensity, maskFeather:L.maskFeather, scope:L.scope, maskFill:L.maskFill,
           maskSelected: !!L.mask && L.id === maskTargetId
         };
       });
@@ -1103,19 +1103,29 @@
         }
         if(L.clipped && !baseAlpha)continue;
         if (L.kind === 'adj') {
-          if (!layerEditsActive(L)) continue;
+          if (!layerEditsActive(L) && !L.maskFill) continue;
           var bc = makeCanvas(w, h);
           bc.getContext('2d').putImageData(acc, 0, 0);
           var ac = runPipeline(bc, L.params, L.curveLuts, L.filter, spatialParams(L,w,preview), L.adj, L.lut);
           var ax = (ac === bc ? bc : ac).getContext('2d', { willReadFrequently: true });
           var ajd = ax.getImageData(0, 0, w, h).data;
           var mask = L.mask && L.maskEnabled ? maskBytesAt(L,w,h) : null;
-          var selection = selCount && L === curLayer() ? selBytesAt(w,h) : null;
+          var selection = !L.scope && selCount && L === curLayer() ? selBytesAt(w,h) : null;
+          const fill=L.maskFill;
+          const color=fill ? [1,3,5].map(start=>parseInt(fill.color.slice(start,start+2),16)) : null;
           for (var i = 0; i < ad.length; i += 4) {
             var k = L.opacity * (L.clipped ? baseAlpha[i/4]/255 : 1) * (mask ? mask[i/4]/255 : 1) * (selection ? selection[i/4]/255 : 1), u = 1-k;
             ad[i] = clamp255(Math.round(ad[i] * u + ajd[i] * k));
             ad[i + 1] = clamp255(Math.round(ad[i + 1] * u + ajd[i + 1] * k));
             ad[i + 2] = clamp255(Math.round(ad[i + 2] * u + ajd[i + 2] * k));
+            if(fill && k>0) {
+              const alpha=k*fill.opacity;
+              const behind=ad[i+3]/255*(1-alpha);
+              const combined=alpha+behind;
+              if(combined>0) for(let channel=0;channel<3;channel++)
+                ad[i+channel]=Math.round((color[channel]*alpha+ad[i+channel]*behind)/combined);
+              ad[i+3]=Math.round(combined*255);
+            }
           }
           continue;
         }
@@ -1292,7 +1302,7 @@
             id: L.id, name: L.name, kind: L.kind,
             canvas: L.canvas, // 像素变更前已复制，历史共享未改动的画布
             mask: L.mask, maskEnabled: L.maskEnabled,
-            colorTag:L.colorTag, clipped:L.clipped, autoOptimized:L.autoOptimized, maskDensity:L.maskDensity, maskFeather:L.maskFeather,
+            colorTag:L.colorTag, clipped:L.clipped, autoOptimized:L.autoOptimized, maskDensity:L.maskDensity, maskFeather:L.maskFeather, scope:L.scope, maskFill:copyJSON(L.maskFill),
             visible: L.visible, opacity: L.opacity, blendMode: L.blendMode,
             params: copyParams(L.params), curves: copyCurves(L.curvePts), filter: L.filter,
             filterParams: copyJSON(L.filterParams), adj: copyJSON(L.adj), style: copyJSON(L.style),
@@ -1315,6 +1325,9 @@
         L.colorTag = sl.colorTag || "";
         L.clipped = sl.clipped === true;
         L.autoOptimized = sl.autoOptimized === true;
+        L.scope = ['local','whole'].includes(sl.scope) ? sl.scope : '';
+        L.maskFill = sl.maskFill && /^#[0-9a-f]{6}$/i.test(sl.maskFill.color) && Number.isFinite(sl.maskFill.opacity)
+          ? {color:sl.maskFill.color,opacity:clamp(sl.maskFill.opacity,0,1)} : null;
         L.maskDensity = Number.isFinite(sl.maskDensity) ? clamp(sl.maskDensity,0,100) : 100;
         L.maskFeather = Number.isFinite(sl.maskFeather) ? clamp(sl.maskFeather,0,32) : 0;
         L.visible = sl.visible; L.opacity = sl.opacity; L.blendMode = sl.blendMode;
@@ -1687,8 +1700,22 @@
       },
 
       /** 重置活动层全部预览调节：参数归零 + 曲线恢复恒等（滤镜保留，与旧版一致）。 */
-      wasAutoOptimized: function () {return curLayer()?.autoOptimized===true;},
-      setAutoOptimized: function () {if(curLayer())curLayer().autoOptimized=true;},
+      wasAutoOptimized: function () {return layers.some(layer=>layer.autoOptimized);},
+      applyWholeImageOptimize: function (changes) {
+        if(!layers.length || editor.wasAutoOptimized())return false;
+        beginDiscrete('全图智能优化');
+        const layer=makeLayer(null,'全图智能优化','adj');
+        layer.scope='whole';
+        layer.autoOptimized=true;
+        for(const [key,min,max] of PARAM_DEFS)
+          if(Number.isFinite(changes[key]))layer.params[key]=clamp(changes[key],min,max);
+        layers.push(layer);
+        activeIdx=layers.length-1;
+        maskTargetId=null;
+        pullActive();
+        endDiscrete();
+        return true;
+      },
       resetAdjust: function () {
         // 「重置全部」：调节+曲线+高级调整+滤镜+LUT 一并清掉，不留残余效果
         params = freshParams();
@@ -1884,7 +1911,8 @@
         var L = makeLayer(src.canvas ? cloneCanvas(src.canvas) : null, src.name + ' 副本', src.kind);
         if (src.mask) setLayerMask(L, cloneCanvas(src.mask));
         L.maskEnabled = src.maskEnabled;
-        for(const key of ["colorTag","clipped","maskDensity","maskFeather"]) L[key]=src[key];
+        for(const key of ["colorTag","clipped","maskDensity","maskFeather","scope"]) L[key]=src[key];
+        L.maskFill=copyJSON(src.maskFill);
         L.visible = src.visible; L.opacity = src.opacity; L.blendMode = src.blendMode;
         L.params = copyParams(src.params);
         L.curvePts = copyCurves(src.curvePts);
@@ -2026,8 +2054,85 @@
         return true;
       },
 
-      /** 新建调整图层（插入到活动层上方并成为活动层）：无像素画布，携带自己的
-       *  params/曲线/adj 状态，合成时作用于其下已合成结果。一步可撤销。 */
+      getMaskCoverage: function (id,width=docW,height=docH,raw=false) {
+        const layer=layers.find(item=>item.id===id);
+        const data=layer?.mask && maskBytesAt(raw ? {...layer,_mb:null,maskDensity:100,maskFeather:0} : layer,width,height);
+        return data ? data.slice() : null;
+      },
+      editLocalMask: function (id,coverage,operation) {
+        if(!layers.length || coverage.length!==docW*docH)return false;
+        const layer=layers.find(item=>item.id===id);
+        if(id!=null && (!layer?.mask || layer.kind!=='adj'))return false;
+        const current=layer && maskBytesAt({...layer, _mb:null, maskDensity:100, maskFeather:0},docW,docH);
+        const next=MTMaskShapes.combine(current,coverage,operation);
+        if(current && next.every((value,index)=>value===current[index]))return false;
+        if(!layer && !next.some(Boolean))return false;
+        const mask=makeMaskCanvas(false);
+        const pixels=mask.getContext('2d').createImageData(docW,docH);
+        for(let i=0;i<next.length;i++) {
+          const j=i*4;
+          pixels.data[j]=pixels.data[j+1]=pixels.data[j+2]=next[i];
+          pixels.data[j+3]=255;
+        }
+        mask.getContext('2d').putImageData(pixels,0,0);
+        beginDiscrete(layer?'修改蒙版范围':'创建蒙版');
+        let target=layer;
+        if(!target){
+          const names=new Set(layers.map(item=>item.name));
+          let number=1;
+          while(names.has('蒙版 '+number))number++;
+          target=makeLayer(null,'蒙版 '+number,'adj');
+        }
+        target.scope='local';
+        setLayerMask(target,mask);
+        if(!layer)layers.push(target);
+        activeIdx=layers.indexOf(target);
+        maskTargetId=null;
+        selMask=null;selCount=0;selRev++;
+        pullActive();
+        endDiscrete();
+        return true;
+      },
+      setLocalMaskFill: function (color,opacity=1) {
+        const layer=curLayer();
+        if (layer?.kind!=='adj' || !layer.mask)return false;
+        if(color!==null && (!/^#[0-9a-f]{6}$/i.test(color) || !Number.isFinite(opacity)))return false;
+        beginDiscrete(color ? '设置蒙版填充' : '清除蒙版填充');
+        layer.maskFill=color ? {color,opacity:clamp(opacity,0,1)} : null;
+        endDiscrete();
+        return true;
+      },
+      applyWholeImageInstruction: function (parsed) {
+        if(!layers.length)return false;
+        const plan=MTNLEdit.plan(parsed);
+        if(!plan.count || plan.jobs.length)return false;
+        beginDiscrete('一句话全图修图');
+        let layer=layers.find(item=>item.scope==='whole'&&!item.autoOptimized);
+        if(layer)layers.splice(layers.indexOf(layer),1);
+        else {
+          layer=makeLayer(null,'一句话全图修图','adj');
+          layer.scope='whole';
+        }
+        for(const reset of plan.resets) {
+          if(reset.op==='all')resetLayerEdits(layer);
+          else if(Object.hasOwn(layer.params,reset.op))layer.params[reset.op]=0;
+          else if(reset.op==='bw')layer.filter=null;
+        }
+        for(const [key,min,max] of PARAM_DEFS) {
+          if(Object.hasOwn(plan.absolutes,key))layer.params[key]=clamp(plan.absolutes[key],min,max);
+          else if(Object.hasOwn(plan.params,key))layer.params[key]=clamp(layer.params[key]+plan.params[key],min,max);
+        }
+        if(plan.filter) {
+          layer.filter=plan.filter.id;
+          layer.filterParams=copyJSON(plan.filter.params);
+        }
+        layers.push(layer);
+        activeIdx=layers.length-1;
+        maskTargetId=null;
+        pullActive();
+        endDiscrete();
+        return true;
+      },
       createLocalMask: function () {
         if(!layers.length || !selCount)return false;
         const mask=selCanvas();
@@ -2611,7 +2716,7 @@
               id: sl.id, name: sl.name, kind: sl.kind,
               visible: sl.visible, opacity: sl.opacity, blendMode: sl.blendMode,
               maskEnabled: sl.maskEnabled,
-              colorTag:sl.colorTag, clipped:sl.clipped, autoOptimized:sl.autoOptimized, maskDensity:sl.maskDensity, maskFeather:sl.maskFeather,
+              colorTag:sl.colorTag, clipped:sl.clipped, autoOptimized:sl.autoOptimized, maskDensity:sl.maskDensity, maskFeather:sl.maskFeather, scope:sl.scope, maskFill:sl.maskFill,
               params: sl.params, curves: sl.curves, filter: sl.filter,
               filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut,
               image: sl.canvas ? defer===true ? sl.canvas : sl.canvas.toDataURL('image/png') : null,
@@ -2711,7 +2816,7 @@
               return {
                 id: p.id, name: p.name, kind: p.kind,
                 colorTag: /^#[a-f0-9]{6}$/i.test(p.colorTag) ? p.colorTag : "",
-                clipped:p.clipped, autoOptimized:p.autoOptimized, maskDensity:p.maskDensity, maskFeather:p.maskFeather,
+                clipped:p.clipped, autoOptimized:p.autoOptimized, maskDensity:p.maskDensity, maskFeather:p.maskFeather, scope:p.scope, maskFill:p.maskFill,
                 canvas: cs[i * 2], mask: cs[i * 2 + 1], maskEnabled: p.maskEnabled,
                 visible: p.visible !== false,
                 opacity: typeof p.opacity === 'number' ? p.opacity : 1,

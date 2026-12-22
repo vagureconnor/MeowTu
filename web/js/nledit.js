@@ -111,6 +111,48 @@ P.lines.push(rl + (OP_LABEL[o.op] || PARAM_LABEL[o.op] || '该效果') + '（暂
 return P;
 }
 
+/** 一句话入口只接受可保留为整图调整状态的操作。 */
+function globalInstruction(parsed, text = '') {
+  const explicitLocal = /局部|选区|蒙版|左[边侧半]|右[边侧半]|上[边侧半]|下[边侧半]|[左右][上下]角|一角|这[块片部分]|中间|四周|边缘/;
+  const scopedClauses = [];
+  if (explicitLocal.test(text) && g.MTNL) {
+    const unscoped = String(text).split(/[，,、；;。]|还有|并且|然后|而且|但是|但|不过/).filter(clause => {
+      if (!explicitLocal.test(clause)) return true;
+      scopedClauses.push(clause.trim());
+      return false;
+    });
+    parsed = g.MTNL.parseInstruction(unscoped.join('，'));
+  }
+  const output = {
+    ...parsed, ops: [],
+    unsupported: [...(parsed.unsupported || [])],
+    local: scopedClauses
+  };
+  let hasFilter = false;
+  for (const op of parsed.ops || []) {
+    const label = (OP_LABEL[op.op] || PARAM_LABEL[op.op] || op.op);
+    if (Object.hasOwn(MASK_OF, op.region) || op.region === 'background') {
+      output.local.push((REGION_LABEL[op.region] || '') + label);
+      continue;
+    }
+    const isFilter = Object.hasOwn(FILTER_OPS, op.op);
+    const isAdjustment = Object.hasOwn(PARAM_LABEL, op.op) || Object.hasOwn(COMPOSITE, op.op);
+    if (!isAdjustment && !isFilter && !(op.reset && op.op === 'all')) {
+      output.unsupported.push(label);
+      continue;
+    }
+    if (isFilter && !op.reset && hasFilter) {
+      output.unsupported.push(label + '（一次只能应用一种滤镜）');
+      continue;
+    }
+    if (isFilter && !op.reset) hasFilter = true;
+    output.ops.push({ ...op, region: 'global' });
+  }
+  output.local = [...new Set(output.local)];
+  output.unsupported = [...new Set(output.unsupported)];
+  return output;
+}
+
 /* ---------- 区域掩膜（自研口径） ---------- */
 function regionMask(imgData, region, w, h) {
 const M = g.MTMasks; if (!M) return null;
@@ -296,6 +338,6 @@ ctx.putImageData(img, 0, 0);
 return out;
 }
 
-g.MTNLEdit = { plan, describe: parsed => plan(parsed).lines, apply, BACKGROUNDS, renderBackground, softenAlpha};
+g.MTNLEdit = { plan, describe: parsed => plan(parsed).lines, apply, globalInstruction, BACKGROUNDS, renderBackground, softenAlpha};
 if (typeof module!== 'undefined' && module.exports) module.exports = g.MTNLEdit;
 })(globalThis);

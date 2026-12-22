@@ -67,8 +67,8 @@ public class PixelTest {
         // ---- 示例图：真实摄影内嵌 + 青橙差异醒目 ----
         {
             BufferedImage sample = StudioHome.samplePhoto();
-            check(sample.getWidth() == 1400 && sample.getHeight() == 2100,
-                    "示例图 1400x2100 真实摄影，实际 " + sample.getWidth() + "x" + sample.getHeight());
+            check(sample.getWidth() == 1206 && sample.getHeight() == 1206,
+                    "示例图 1206x1206 Chong 提供，实际 " + sample.getWidth() + "x" + sample.getHeight());
             BufferedImage small = Img.downscale(sample, 960);
             double diff = meanDiff(small, Lut.apply(small, new Lut.State("tealOrange", 100)));
             check(diff > 8, "示例青橙调色平均像素差醒目（" + String.format("%.1f", diff) + "）");

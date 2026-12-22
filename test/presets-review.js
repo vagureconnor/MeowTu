@@ -33,18 +33,7 @@
     await press(curves,'应用');
     check(editor.getCurves().rgb[1][1]===120,'curve reapplied');
 
-    const recipes=pageGroup('配方收藏');
-    editor.setAdjust({contrast:25});
-    recipes.querySelector('input').value='试验配方';
-    await press(recipes,'保存当前');
-    choosePreset(recipes,'试验配方');
-    check(recipes.querySelector('p').textContent.includes('套用 1 层'),'recipe scope');
-    editor.setAdjust({contrast:0});
-    await press(recipes,'应用');
-    check(editor.getAdjust().contrast===25,'recipe applied');
-    await press(recipes,'删除');
-    check(JSON.parse(localStorage.getItem('meowtu-presets-v1')).recipes.length===0,'recipe deleted');
-
+    check(![...document.querySelectorAll('.preset-group legend')].some(item=>item.textContent==='配方收藏'),'custom recipe UI removed');
     const filter=pageGroup('滤镜收藏');
     editor.applyFilter('vintage');
     filter.querySelector('input').value='复古预设';
@@ -92,6 +81,7 @@
     check($('#inTextSize').value==='64','text template applied');
 
     const snaps=pageGroup('本图调色快照');
+    editor.setAdjust({contrast:25});
     snaps.querySelector('input').value='对比甲';
     await press(snaps,'保存当前');
     editor.setAdjust({contrast:15});

@@ -110,12 +110,11 @@
       <button id="panelToggle" aria-label="收起或展开面板"><span class="pt-grip"></span><span id="panelToggleText">收起面板</span></button>
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="adjust">调节</button>
-        <button class="tab" data-tab="smart">一句话修图</button>
         <button class="tab" data-tab="filters">滤镜</button>
         <button class="tab" data-tab="geometry">几何</button>
         <button class="tab" data-tab="text">文字</button>
         <button class="tab" data-tab="cutout">抠图</button>
-        <button class="tab" data-tab="layers">图层与蒙版</button>
+        <button class="tab" data-tab="layers">蒙版</button>
         <button class="tab" data-tab="brush">画笔</button>
         <button class="tab" data-tab="history">历史</button>
       </div>
@@ -124,6 +123,14 @@
         <!-- 调节 -->
         <section class="page active" data-page="adjust">
           <button id="btnSmart" class="block-btn primary">智能一键优化</button>
+          <section class="sentence-panel" aria-labelledby="sentenceTitle">
+            <h2 id="sentenceTitle">一句话修图</h2>
+            <div id="sentencePresets"></div>
+            <label class="field" for="nlInput">描述全图效果</label>
+            <textarea id="nlInput" rows="2" placeholder="例如：亮度加15，色温降低8"></textarea>
+            <div id="nlRead" class="nl-read" aria-live="polite"></div>
+            <button id="btnNLGo" class="block-btn">应用到全图</button>
+          </section>
           <div id="sliderBox"></div>
           <div id="adjBox"></div>
           <button id="btnResetAdjust" class="block-btn">重置全部</button>
@@ -226,6 +233,9 @@
 
         <!-- 图层 -->
         <section class="page" data-page="layers">
+          <div id="maskWorkspace"></div>
+          <details id="advancedLayers">
+            <summary>图层管理</summary>
           <label class="field layer-field">混合模式
             <select id="layerBlend"></select>
           </label>
@@ -259,7 +269,8 @@
             <button id="btnMaskDel" class="cell-btn">删除蒙版</button>
           </div>
           <p class="hint">蒙版：白色=显示、黑色=隐藏、灰色=半透明。点列表里的蒙版缩略图可选中蒙版，「反相/停用/删除」对选中蒙版生效（未选中时对当前层生效）。</p>
-            <details id="localMasks" open>
+          </details>
+            <details id="localMasks" hidden>
               <summary>局部蒙版</summary>
           <p class="hint">在画布上划出范围，再创建调整蒙版。局部滑杆只影响蒙版范围，原图像素可保留。</p>
           <div id="maskAdjustSliders"></div>
@@ -338,27 +349,6 @@
           <p class="hint">点任意一步跳回当时的状态；在旧状态上做新操作会截断后面的分支（与撤销栈一致，最多保留最近 12 步）。</p>
         </section>
 
-        <!-- 智能：一句话修图 -->
-        <section class="page" data-page="smart">
-          <div class="group-title">一句话修图</div>
-          <p class="desc">用一句话说想怎么改，例如「让天空更蓝」「照片太暗了」「背景虚化，人物亮一点」。全部在本机解析执行，不联网。</p>
-          <textarea id="nlInput" rows="3" placeholder="例如：让天空更蓝，人像亮一点，背景虚化"></textarea>
-          <button id="btnNLGo" class="block-btn primary">执行修图</button>
-          <div class="group-title">我理解为</div>
-          <div id="nlRead" class="nl-read"><p class="hint">输入后这里会先列出我理解的动作，点「执行修图」才真正改图。</p></div>
-          <div class="group-title">修图配方</div>
-          <p class="desc">把当前各图层的编辑状态（含图层蒙版，不含图片本身）存成配方文件，之后一键套到别的照片上，或批量套到一批照片。蒙版会按目标图尺寸缩放。</p>
-          <div class="btn-grid">
-            <button id="btnRecipeSave" class="cell-btn">保存配方</button>
-            <button id="btnRecipeApply" class="cell-btn">应用配方</button>
-          </div>
-          <button id="batchStop" hidden>停止批处理</button><button id="batchPause" hidden>暂停</button><button id="batchClear">清空批量结果</button><button id="batchZip">打包下载 ZIP</button><label class="field">批量文件名
-            <select id="batchNaming"><option value="original">原名-recipe</option><option value="sequence">序号-原名</option><option value="date">日期-原名</option></select>
-          </label>
-          <p class="hint" id="batchNamingExample"></p>
-          <div id="batchResult"></div><button id="btnRecipeBatch" class="block-btn">批量套用配方到多张图</button>
-          <p class="hint" id="recipeInfo">批量套用只支持单层配方；会逐张导出加了「-配方」后缀的 PNG。</p>
-        </section>
       </div>
 
       <!-- 导出 -->
@@ -465,8 +455,6 @@
 
 <input id="fileInput" type="file" accept="image/*,.meowtu" hidden>
 <input id="cubeInput" type="file" accept=".cube" hidden>
-<input id="recipeInput" type="file" accept=".meowtu-recipe,application/json" hidden>
-<input id="batchInput" type="file" accept="image/*" multiple hidden>
 
 <script src="js/filters.js"></script>
 <script src="js/lut.js"></script>
@@ -483,7 +471,10 @@
 <script src="js/engine.js"></script>
 <script src="js/app.js"></script>
 <script src="js/archive.js"></script>
+<script src="js/nl-presets.js"></script>
+<script src="js/mask-shapes.js"></script>
 <script src="js/workspace.js"></script>
 <script src="js/presets.js"></script>
+<script src="js/mask-editor.js"></script>
 </body>
 </html>
