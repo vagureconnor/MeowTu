@@ -56,9 +56,25 @@
   const current=()=>editor.getLayers()[editor.getActiveLayerIndex()];
   const local=()=>current()?.id===activeId && maskRows().find(layer=>layer.id===activeId);
   let manualNew=false;
+  let autoHidden=false;
+  function previewEffect(){
+    if(overlayToggle.checked){
+      autoHidden=true;
+      overlayToggle.checked=false;
+      drawOverlay();
+    }
+  }
+  function showRange(){
+    if(autoHidden)overlayToggle.checked=true;
+    autoHidden=false;
+  }
 
   function clearTool() {
+    if(moveDrag){moveBox=moveDrag.orig;syncMoveInputs();}
     chosen=null;gesture=null;hover=null;moveMode=false;moveBox=null;moveDrag=null;
+    moveButton.setAttribute('aria-pressed','false');
+    moveButton.textContent='移动/缩放蒙版';
+    toolHint.textContent='选择工具后在画布上划出范围。';
     for(const item of toolButtons.values())item.setAttribute('aria-pressed','false');
     brushOptions.hidden=rangeOptions.hidden=true;
     if(mode==='mask')setMode('browse');
@@ -66,6 +82,7 @@
   }
   function selectMask(id) {
     clearTool();
+    showRange();
     activeId=id;
     manualNew=false;
     editor.setActiveLayer(editor.getLayers().findIndex(layer=>layer.id===id));
@@ -77,6 +94,7 @@
     if(!hasImg()){setStatus('先打开一张图片');return;}
     clearTool();
     activeId=null;
+    showRange();
     manualNew=true;
     operation.value='replace';
     toolHint.textContent='选择一种工具，在画布上建立新蒙版。';
@@ -87,6 +105,9 @@
   for (const [id,label,hint] of tools) {
     const item=button(label,()=>{
       if(!hasImg()){setStatus('先打开一张图片');return;}
+      if(chosen===id && mode==='mask' && !autoHidden){clearTool();return;}
+      clearTool();
+      showRange();
       for(const entry of toolButtons.values())entry.setAttribute('aria-pressed',String(entry===item));
       chosen=id;gesture=null;moveMode=false;moveBox=null;
       toolHint.textContent=hint;
@@ -101,20 +122,21 @@
     toolButtons.set(id,item);
     toolGrid.append(item);
   }
-  overlayToggle.onchange=drawOverlay;
+  overlayToggle.onchange=()=>{autoHidden=false;drawOverlay();};
   const overlayLabel=labeled('显示红色覆盖',overlayToggle);
   overlayLabel.classList.add('mask-overlay-toggle');
   const rename=make('input','',{type:'text',maxlength:48,'aria-label':'蒙版名称'});
   const renameButton=button('改名',()=>{if(local() && editor.renameLayer(rename.value))afterOp('已重命名蒙版');},'mini-btn');
   rename.onkeydown=event=>{if(event.key==='Enter')renameButton.click();};
   const editControls=group('mask-edit-controls');
+  const shortcuts=group('mask-shortcuts');
   const sliders=new Map();
   const feather=range('蒙版羽化',0,32,0);
   feather.onchange=()=>{
     if(local() && editor.setLayerPresentation('maskFeather',Number(feather.value)))afterOp('已调整羽化');
   };
   const strength=range('蒙版效果强度',0,100,100);
-  strength.oninput=()=>{if(local()){editor.setLayerOpacity(Number(strength.value)/100);bumpChange();}};
+  strength.oninput=()=>{if(local()){previewEffect();editor.setLayerOpacity(Number(strength.value)/100);bumpChange();}};
   strength.onchange=()=>checkpoint('蒙版效果强度');
   const fillColor=make('input','',{type:'color',value:'#438acc','aria-label':'填充颜色'});
   const fillOpacity=range('填充不透明度',0,100,40);
@@ -126,16 +148,33 @@
     }));
   const numInput=(label)=>make('input','',{type:'number','aria-label':label,step:1});
   const moveX=numInput('蒙版 X'),moveY=numInput('蒙版 Y'),moveW=numInput('蒙版宽'),moveH=numInput('蒙版高');
+  let boundsSource=null,boundsRev=null,bounds=null;
   function syncMoveInputs(){
-    const box=moveBox||(local()?editor.maskBBox(activeId):null);
-    if(box){moveX.value=Math.round(box.x);moveY.value=Math.round(box.y);moveW.value=Math.round(box.w);moveH.value=Math.round(box.h);}
+    const box=moveBox||bounds;
+    for(const [input,key] of [[moveX,'x'],[moveY,'y'],[moveW,'w'],[moveH,'h']]){
+      input.value=box ? Math.round(box[key]) : '';
+    }
   }
+  const moveButton=button('移动/缩放蒙版',()=>{
+    if(moveMode){clearTool();return;}
+    if(!local()||!bounds){setStatus('当前蒙版没有可移动的范围');return;}
+    clearTool();
+    showRange();
+    moveBox={...bounds};
+    moveMode=true;
+    moveButton.setAttribute('aria-pressed','true');
+    moveButton.textContent='完成移动/缩放';
+    setMode('mask');overlay.style.cursor='move';
+    syncMoveInputs();drawOverlay();
+    toolHint.textContent='拖动框内移动，拖动边角缩放，Esc 取消当前拖动。';
+    setStatus(toolHint.textContent);
+  });
   editControls.append(
-    button('反相范围',()=>{
+    group('mask-area-actions',moveButton,button('反相范围',()=>{
       if(!local())return;
       const coverage=editor.getMaskCoverage(activeId,undefined,undefined,true);
       if(editor.editLocalMask(activeId,MTSelection.invert(coverage),'replace'))afterOp('已反相蒙版');
-    }),
+    })),
     labeled('羽化',feather),labeled('效果强度',strength),
     make('h3','局部调色')
   );
@@ -147,6 +186,7 @@
     label.append(output);
     control.oninput=()=>{
       if(!local())return;
+      previewEffect();
       editor.setAdjust({[key]:Number(control.value)},{local:true});
       bumpChange();
     };
@@ -161,33 +201,25 @@
   editControls.append(make('h3','颜色填充'),
     labeled('颜色',fillColor),labeled('不透明度',fillOpacity),
     group('mask-area-actions',
-      button('应用填充',()=>{if(local() && editor.setLocalMaskFill(fillColor.value,Number(fillOpacity.value)/100))afterOp('已填充蒙版范围');}),
-      button('移除填充',()=>{if(local()?.maskFill && editor.setLocalMaskFill(null))afterOp('已移除填充');})),
-    make('h3','移动 / 缩放蒙版'),
-    button('移动/缩放蒙版',()=>{
-      if(!local())return;
-      moveBox=editor.maskBBox(activeId);
-      if(!moveBox){setStatus('这个蒙版没有可移动的范围（覆盖为空或全图均匀）');return;}
-      chosen=null;moveMode=true;setMode('mask');overlay.style.cursor='move';
-      syncMoveInputs();drawOverlay();
-      setStatus('拖框内移动、拖角/边缩放，松手生效；也可改下方数值');
-    }),
+      button('应用填充',()=>{if(local() && editor.setLocalMaskFill(fillColor.value,Number(fillOpacity.value)/100)){previewEffect();afterOp('已填充蒙版范围');}}),
+      button('移除填充',()=>{if(local()?.maskFill && editor.setLocalMaskFill(null)){previewEffect();afterOp('已移除填充');}})),
+    make('h3','位置与尺寸（像素）'),
     group('mask-move-nums',
       labeled('X',moveX),labeled('Y',moveY),labeled('宽',moveW),labeled('高',moveH)),
     button('按数值应用位置大小',()=>{
       if(!local())return;
-      const box=editor.maskBBox(activeId);if(!box){setStatus('没有可移动的范围');return;}
-      const nx=Number(moveX.value),ny=Number(moveY.value),nw=Number(moveW.value),nh=Number(moveH.value);
+      const box=bounds;if(!box){setStatus('没有可移动的范围');return;}
+      const [nx,ny,nw,nh]=[moveX,moveY,moveW,moveH].map(input=>input.valueAsNumber);
       if(![nx,ny,nw,nh].every(Number.isFinite)||nw<2||nh<2){setStatus('位置/大小数值无效');return;}
       if(editor.transformMask(activeId,nx-box.x,ny-box.y,nw/box.w,nh/box.h,box.x,box.y)){
-        moveBox=editor.maskBBox(activeId);syncMoveInputs();afterOp('已移动/缩放蒙版');drawOverlay();
+        afterOp('已移动/缩放蒙版');drawOverlay();
       }else setStatus('位置大小没有变化');
     }),
     maskSettings);
   root.append(
     group('mask-heading',make('h2','蒙版'),newMask),
     list,empty,
-    overlayLabel,
+    shortcuts,overlayLabel,
     make('h3','绘制范围'),labeled('范围操作',operation),toolGrid,
     toolHint,brushOptions,rangeOptions,editControls
   );
@@ -219,6 +251,7 @@
     operation.disabled=!selected;
     if(!selected)operation.value='replace';
     editControls.hidden=!selected;
+    shortcuts.hidden=!selected;
     if(selected) {
       if(document.activeElement!==rename)rename.value=selected.name;
       feather.value=selected.maskFeather || 0;
@@ -230,13 +263,27 @@
         fillColor.value=fill?.color ?? '#438acc';
         fillOpacity.value=fill ? Math.round(fill.opacity*100) : 40;
       }
-      if(!moveMode)syncMoveInputs();
+      // 调色也会触发 state，只有蒙版像素变化时才需要重新扫描整幅图。
+      const source=editor.getLayerMaskCanvas(activeId);
+      if(source!==boundsSource || selected.maskRev!==boundsRev){
+        boundsSource=source;
+        boundsRev=selected.maskRev;
+        bounds=editor.maskBBox(activeId);
+        moveDrag=null;
+        if(moveMode && !bounds)clearTool();
+        moveBox=moveMode ? bounds : null;
+        syncMoveInputs();
+      }
       const settings=editor.getAdjust({local:true});
       for(const [key,[control,output,step]] of sliders){
         control.value=settings[key];
         output.value=Number(settings[key]).toFixed(step<1?2:0);
       }
-    } else shownFill='';
+    } else {
+      shownFill='';
+      boundsSource=bounds=preview=null;
+      if(moveMode)clearTool();
+    }
     requestAnimationFrame(drawOverlay);
   }
   editor.on('state',refreshMaskPanel);
@@ -248,7 +295,7 @@
   function finish(points) {
     const tool=chosen;
     if(!tool)return;
-    if(tool==='lasso' && points.length<3)return;
+    if(tool==='lasso' && points.length<3){setStatus('沿轮廓拖动以建立套索范围');return;}
     const {w,h}=imgSize();
     const opts={size:Number(size.value),hardness:Number(hardness.value)/100,tolerance:Number(tolerance.value)};
     if(tool==='color' || tool==='luminance'){
@@ -257,6 +304,10 @@
     }
     try {
       const coverage=MTMaskShapes.build(tool,w,h,points,opts);
+      if(!coverage.some(Boolean)){
+        setStatus('没有选中像素，请重新划定范围');
+        return;
+      }
       const target=local();
       if(editor.editLocalMask(target?.id??null,coverage,target ? operation.value : 'replace')){
         manualNew=false;
@@ -272,7 +323,9 @@
       event.stopImmediatePropagation();
       const point=documentPoint(event);
       const rect=editorCanvas.getBoundingClientRect(), dim=imgSize();
-      const tolX=18*dim.w/Math.max(1,rect.width), tolY=18*dim.h/Math.max(1,rect.height);
+      const radius=event.pointerType==='touch'?18:9;
+      const tolX=Math.min(moveBox.w*.24,radius*dim.w/Math.max(1,rect.width));
+      const tolY=Math.min(moveBox.h*.24,radius*dim.h/Math.max(1,rect.height));
       if(event.type==='pointerdown'){
         if(event.button!==0||moveDrag)return;
         const b=moveBox;
@@ -282,7 +335,7 @@
         if(hit)moveDrag={id:event.pointerId,kind:hit[0],start:point,orig:{...b}};
         else if(point[0]>=b.x&&point[0]<=b.x+b.w&&point[1]>=b.y&&point[1]<=b.y+b.h)
           moveDrag={id:event.pointerId,kind:'move',start:point,orig:{...b}};
-        if(moveDrag)overlay.setPointerCapture(event.pointerId);
+        if(moveDrag){showRange();overlay.setPointerCapture(event.pointerId);}
       }else if(event.type==='pointermove'&&moveDrag?.id===event.pointerId){
         const dx=point[0]-moveDrag.start[0],dy=point[1]-moveDrag.start[1],o=moveDrag.orig,k=moveDrag.kind;
         let b={...o};
@@ -297,8 +350,8 @@
       }else if(moveDrag?.id===event.pointerId){
         const o=moveDrag.orig,b=moveBox;moveDrag=null;
         if(event.type==='pointerup'&&editor.transformMask(activeId,b.x-o.x,b.y-o.y,b.w/o.w,b.h/o.h,o.x,o.y)){
-          moveBox=editor.maskBBox(activeId);syncMoveInputs();afterOp('已移动/缩放蒙版');
-        }else moveBox=editor.maskBBox(activeId);
+          afterOp('已移动/缩放蒙版');
+        }else {moveBox=o;syncMoveInputs();}
       }
       drawOverlay();return;
     }
@@ -309,6 +362,7 @@
       const rect=editorCanvas.getBoundingClientRect();
       if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)return;
       const point=documentPoint(event);
+      showRange();
       if(['color','luminance'].includes(chosen)){finish([point]);return;}
       gesture={id:event.pointerId,points:[point]};
       overlay.setPointerCapture(event.pointerId);
@@ -333,9 +387,16 @@
   for(const event of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture'])
     overlay.addEventListener(event,handlePointer,true);
   document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&mode==='mask'){
-      if(gesture){gesture=null;drawOverlay();}
-      else clearTool();
+    if(event.key==='Escape' && currentTab==='layers' && (mode==='mask'||manualNew)){
+      if(gesture || moveDrag){
+        gesture=null;
+        if(moveDrag){moveBox=moveDrag.orig;moveDrag=null;syncMoveInputs();}
+        drawOverlay();
+        setStatus('已取消本次拖动');
+        return;
+      }
+      clearTool();
+      if(manualNew){manualNew=false;refreshMaskPanel();}
       setStatus('已结束绘制，可继续调整蒙版');
     }
   });
@@ -343,7 +404,7 @@
   function draw(ctx,x,y,sx,sy,dpr) {
     if(currentTab!=='layers')return;
     const layer=local(), dim=imgSize();
-    if(layer && layer.visible && overlayToggle.checked){
+    if(layer && layer.visible && layer.maskEnabled && overlayToggle.checked){
       const key=[layer.id,layer.maskRev,layer.maskDensity,layer.maskFeather,dim.w,dim.h].join('|');
       const source=editor.getLayerMaskCanvas(layer.id);
       if(preview?.key!==key||preview.source!==source){
@@ -362,7 +423,17 @@
         paint.putImageData(pixels,0,0);
         preview={key,source,image};
       }
-      ctx.drawImage(preview.image,x,y,dim.w*sx,dim.h*sy);
+      if(moveDrag){
+        const start=moveDrag.orig;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x,y,dim.w*sx,dim.h*sy);
+        ctx.clip();
+        ctx.translate(x+moveBox.x*sx,y+moveBox.y*sy);
+        ctx.scale(moveBox.w/start.w,moveBox.h/start.h);
+        ctx.drawImage(preview.image,-start.x*sx,-start.y*sy,dim.w*sx,dim.h*sy);
+        ctx.restore();
+      }else ctx.drawImage(preview.image,x,y,dim.w*sx,dim.h*sy);
     }
     if(moveMode&&moveBox){
       const b=moveBox;ctx.save();ctx.strokeStyle='#2456a6';ctx.lineWidth=2*dpr;ctx.setLineDash([]);
@@ -395,7 +466,17 @@
     }
     ctx.restore();
   }
-  window.MTMaskEditor={draw,stop:clearTool};
+  window.MTMaskEditor={draw,stop(){
+    clearTool();
+    if(manualNew){manualNew=false;refreshMaskPanel();}
+  }};
+  for(const [text,target] of [['绘制',operation],['调色',feather],['填充',fillColor],['位置',moveX]]){
+    const jump=button(text,()=>{
+      target.closest('label').scrollIntoView({block:'start',inline:'nearest'});
+      if(!target.disabled)target.focus({preventScroll:true});
+    });
+    shortcuts.append(jump);
+  }
   refreshMaskPanel();
 
   const presets=$('#sentencePresets');
@@ -405,16 +486,25 @@
     groups.append(make('option',name,{value:name}));
   const grid=group('sentence-presets');
   const description=make('p','',{class:'hint',hidden:''});
+  function clearPreset(){
+    description.hidden=true;
+    for(const item of grid.children)item.setAttribute('aria-pressed','false');
+  }
+  $('#nlInput').addEventListener('input',clearPreset);
   function showPresets() {
+    clearPreset();
     grid.replaceChildren();
     for(const preset of entries.filter(item=>item.group===groups.value)){
       const item=button(preset.name,()=>{
+        clearPreset();
+        item.setAttribute('aria-pressed','true');
         $('#nlInput').value=preset.text;
         description.textContent=preset.description;
         description.hidden=false;
         nlDescribe();
       });
       item.title=preset.description;
+      item.setAttribute('aria-pressed','false');
       grid.append(item);
     }
   }

@@ -1557,8 +1557,13 @@
 
     // 全局编辑作用域：活动层带蒙版（局部蒙版/图层蒙版）时，全局调节/滤镜/LUT/曲线
     // 不能写进该层（否则只在蒙版区域生效），路由到栈顶全图调整层。
-    function isLocalTarget(L){return !!L && !!L.mask && L.maskEnabled && L.scope!=='whole';}
-    function wholeLayer(){return layers.find(function(l){return l.scope==='whole'&&!l.autoOptimized;})||null;}
+    function isLocalTarget(layer) {
+      return !!layer?.mask || (layer?.scope === 'whole' && (!layer.visible || !layer.opacity || layer.clipped));
+    }
+    function wholeLayer() {
+      return layers.findLast(layer => layer.kind === 'adj' && layer.scope === 'whole' &&
+        !layer.autoOptimized && !isLocalTarget(layer)) || null;
+    }
     function globalLayerForRead(){var L=curLayer();return isLocalTarget(L)?wholeLayer():L;}
     function ensureGlobalTarget(){
       var L=curLayer(); if(!isLocalTarget(L))return L;
@@ -2122,7 +2127,7 @@
         const plan=MTNLEdit.plan(parsed);
         if(!plan.count || plan.jobs.length)return false;
         beginDiscrete('一句话全图修图');
-        let layer=layers.find(item=>item.scope==='whole'&&!item.autoOptimized);
+        let layer=wholeLayer();
         if(layer)layers.splice(layers.indexOf(layer),1);
         else {
           layer=makeLayer(null,'一句话全图修图','adj');
@@ -2214,6 +2219,7 @@
         } else c = makeMaskCanvas(true);
         beginDiscrete('添加蒙版');
         setLayerMask(L, c);
+        if (L.scope === 'whole') L.scope = 'local';
         L.maskEnabled = true;
         maskTargetId = L.id;
         endDiscrete();

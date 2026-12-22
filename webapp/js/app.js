@@ -279,6 +279,9 @@ function refresh(state) {
   const canR = st && st.canRedo != null ? st.canRedo : false;
   $('#btnUndo').disabled = !canU;
   $('#btnRedo').disabled = !canR;
+  const optimized = has && editor.wasAutoOptimized();
+  $('#btnSmart').disabled = !has || optimized;
+  $('#btnSmart').textContent = optimized ? '已完成智能优化' : '智能一键优化';
   const s = imgSize();
   requestAnimationFrame(() => {
     let info = '';
@@ -335,9 +338,12 @@ if (editor && typeof editor.on === 'function') {
 
 /* ---------------- 标签页 & 工具 ---------------- */
 let currentTab = 'adjust';
+const panelScroll = new Map();
 function switchTab(name) {
   // 切标签即退出选框/透视/变换模式，不留确认条与残影（选框模式切不出去的修复）
-  if (mode === 'mask' && name !== 'layers') window.MTMaskEditor?.stop();
+  const pages = $('.tab-pages');
+  panelScroll.set(currentTab, pages.scrollTop);
+  if (currentTab === 'layers' && name !== 'layers') window.MTMaskEditor?.stop();
   if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
   else if (mode === 'transform') exitTransform(false);
   currentTab = name;
@@ -348,6 +354,8 @@ function switchTab(name) {
   });
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.page').forEach(p => p.classList.toggle('active', p.dataset.page === name));
+  pages.scrollTop = panelScroll.get(name) || 0;
+  drawOverlay();
   if (name === 'text') setMode('text');
   else if (name === 'select') setMode('select');
   else if (name === 'brush') setMode('brush');
@@ -401,6 +409,7 @@ function enterPerspectiveMode() {
   setStatus('透视矫正：拖动四个角点，点确认拉直');
 }
 function exitSelectMode() {
+  if (mode === 'mask') window.MTMaskEditor?.stop();
   backgroundAfterCut=null;
   if (mode === 'transform') { exitTransform(false); return; }
   if (mode === 'crop' || mode === 'cutout' || mode === 'persp') setMode(currentTab === 'text' ? 'text' : currentTab === 'brush' ? 'brush' : currentTab === 'select' ? 'select' : 'browse');
@@ -3021,7 +3030,10 @@ $('#expOk').addEventListener('click', () => {
   lastExport.format = format;
   lastExport.quality = quality;
   $('#selFormat').value = format;
+  $('#inQuality').value = $('#expQuality').value;
+  $('#qualityVal').textContent = $('#inQuality').value;
   syncQualityRow();
+  scheduleQuickEstimate();
   $('#exportDlg').hidden = true;
   doExport(format, quality, { name: name, scaleTo: t });
 });

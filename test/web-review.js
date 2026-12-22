@@ -211,6 +211,12 @@
  const localContext=editor.renderFullCanvas().getContext('2d');
  const inside=localContext.getImageData(32,24,1,1).data[0], outside=localContext.getImageData(90,24,1,1).data[0];
  assert(inside<outside,'local slider only changes masked region');
+ assert(!$('.mask-overlay-toggle input').checked,'preview actual colors while adjusting');
+ const moveTool=$('.mask-area-actions button');
+ moveTool.click();
+ assert(moveTool.getAttribute('aria-pressed')==='true' && $('.mask-overlay-toggle input').checked,'show coverage when moving');
+ moveTool.click();
+ assert(mode==='browse','finish move');
  const fill=[...document.querySelectorAll('#maskWorkspace button')].find(button=>button.textContent==='应用填充');
  const fillOpacity=$('#maskWorkspace input[aria-label="填充不透明度"]');
  const fillColor=$('#maskWorkspace input[aria-label="填充颜色"]');
@@ -238,6 +244,57 @@
  $('#nlInput').value='亮度设为15';
  $('#btnNLGo').click();
  assert(editor.getLayers().at(-1).scope==='whole' && !editor.getLayers().at(-1).hasMask,'global edit separate from local');
+ editor.addLayerMask('black');
+ const maskedId=editor.getLayers().at(-1).id;
+ $('#nlInput').value='亮度设为25';
+ $('#btnNLGo').click();
+ assert(editor.getLayers().at(-1).id!==maskedId && !editor.getLayers().at(-1).hasMask,'global command skips masked layer');
+ editor.undo();
+ editor.setAdjust({contrast:17});
+ assert(editor.getLayers().at(-1).id!==maskedId && editor.getAdjust().contrast===17,'global sliders skip masked layer');
+ const realExport=doExport;
+ try {
+   const calls=[];
+   doExport=(format,quality)=>calls.push([format,quality]);
+   openExportDlg();
+   $('#expFormat').value='jpeg';
+   $('#expQuality').value='35';
+   $('#expOk').click();
+   $('#btnExport').click();
+   assert(calls.length===2 && calls.every(([format,quality])=>format==='jpeg' && quality===.35),'quick export retains dialog quality');
+ } finally {doExport=realExport;}
+ await loadSampleArt('cat',true);
+ assert(imgSize().w===1206 && imgSize().h===1206,'night build sample loads');
+ switchTab('layers');
+ $('[data-mask-tool=radial]').click();
+ const sampleRect=editorCanvas.getBoundingClientRect();
+ const dragSample=(type,x,y)=>overlay.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:6,button:0,
+   clientX:sampleRect.left+x*sampleRect.width,clientY:sampleRect.top+y*sampleRect.height}));
+ overlay.setPointerCapture=()=>{};
+ try {
+   dragSample('pointerdown',.2,.2);
+   dragSample('pointermove',.65,.65);
+   dragSample('pointerup',.65,.65);
+   const sampleId=editor.getLayers().at(-1).id;
+   const initial=editor.maskBBox(sampleId);
+   moveTool.click();
+   dragSample('pointerdown',.42,.42);
+   dragSample('pointermove',.52,.42);
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+   dragSample('pointerup',.52,.42);
+   assert(editor.maskBBox(sampleId).x===initial.x,'escape cancels moving the sample mask');
+   dragSample('pointerdown',.42,.42);
+   dragSample('pointermove',.52,.42);
+   dragSample('pointerup',.52,.42);
+   assert(editor.maskBBox(sampleId).x>initial.x+100,'sample mask follows drag');
+   editor.undo();
+   assert(editor.maskBBox(sampleId).x===initial.x,'undo restores sample mask');
+   brightness.value=24;
+   brightness.dispatchEvent(new Event('input'));
+   brightness.dispatchEvent(new Event('change'));
+ } finally {overlay.setPointerCapture=capture;}
+ const sampleBlob=await editor.exportBlob({format:'jpeg',quality:.8});
+ assert(sampleBlob.type==='image/jpeg' && sampleBlob.size>1000,'sample JPEG encoding');
  report('PASS '+checks.length+' '+innerWidth+'x'+innerHeight);
  }catch(e){report('FAIL '+e.stack+' after '+checks.length)}
 })();
