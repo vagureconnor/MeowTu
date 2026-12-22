@@ -1,5 +1,5 @@
 // MTSamples — 内置展示样片：真实摄影作品，图片文件随站内嵌（assets/），不外链。
-// 照片：Ludovic Delot / Pexels photo 15116820（橘猫），1400px 宽内嵌，署名见 assets/SAMPLE-CREDIT.txt。
+// 照片：橘猫方图，Chong 提供，1206x1206 内嵌，署名见 assets/SAMPLE-CREDIT.txt。
 (function (g) {
   'use strict';
   var SRC = 'assets/sample-cat.jpg';
@@ -22,7 +22,7 @@
     return pending;
   }
   g.MTSamples = {
-    list: [{ id: 'cat', name: '橘猫', credit: '照片：Ludovic Delot / Pexels' }],
+    list: [{ id: 'cat', name: '橘猫', credit: '照片：Chong 提供' }],
     src: SRC,
     load: load,
     make: function () { return cache; }

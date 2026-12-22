@@ -888,7 +888,7 @@ public class MainFrame extends JFrame {
         });
     }
 
-    /** 示例图：真实摄影橘猫（内嵌，来源 Pexels），预设青橙调色。 */
+    /** 示例图：橘猫方图（内嵌，Chong 提供），预设青橙调色。 */
     private void makeSampleImage() {
         loadSample(StudioHome.samplePhoto(), "橘猫.jpg", "tealOrange", "橘猫（" + SamplePhoto.CREDIT + "）· 青橙");
     }

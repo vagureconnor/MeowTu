@@ -1,4 +1,3 @@
 内置样片 assets/sample-cat.jpg
-摄影：Ludovic Delot，来源 Pexels（photo 15116820，https://www.pexels.com/photo/an-orange-tabby-cat-15116820/）。
-原图 4000x6000，缩至 1400x2100 后随网页版内嵌分发，不外链。
+橘猫方图（1206x1206），Chong 提供，随网页版内嵌分发，不外链。
 橘猫主体明确、边缘清楚、背景虚化，用于展示抠图与调色。
