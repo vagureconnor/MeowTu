@@ -196,17 +196,6 @@
       curveState.points[channel] = [[0,0],[255,255]];
       applyCurves();drawCurve();checkpoint('重置当前曲线');
     }));
-  const adjustClipboard = {};
-  adjustTools.append(button('复制本层调节', () => {
-    requireImage();
-    adjustClipboard.value=editor.getAdjust();setStatus('已复制调节参数');
-  }),button('粘贴调节', () => {
-    requireImage();
-    if(!adjustClipboard.value)throw Error('请先复制调节');
-    editor.beginOp('粘贴调节');
-    editor.setAdjust(adjustClipboard.value);
-    editor.endOp();afterOp('已粘贴调节');
-  }));
   attach('adjust',adjustTools);
   const canvasW=el('input','',{type:'number',min:'1',placeholder:'宽度','aria-label':'画布宽度'});
   const canvasH=el('input','',{type:'number',min:'1',placeholder:'高度','aria-label':'画布高度'});

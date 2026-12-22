@@ -403,7 +403,7 @@ function enterPerspectiveMode() {
 function exitSelectMode() {
   backgroundAfterCut=null;
   if (mode === 'transform') { exitTransform(false); return; }
-  if (mode === 'crop' || mode === 'cutout' || mode === 'persp') setMode(currentTab === 'text' ? 'text' : 'browse');
+  if (mode === 'crop' || mode === 'cutout' || mode === 'persp') setMode(currentTab === 'text' ? 'text' : currentTab === 'brush' ? 'brush' : currentTab === 'select' ? 'select' : 'browse');
   selection = null; perspQuad = null; dragInfo = null;
   $('#selBar').hidden = true;
   clearOverlay();
@@ -481,7 +481,7 @@ function enterTransformMode() {
 function exitTransform(commit) {
   const q = tfQuad;
   tfQuad = null; tfDrag = null;
-  if (mode === 'transform') setMode(currentTab === 'text' ? 'text' : 'browse');
+  if (mode === 'transform') setMode(currentTab === 'text' ? 'text' : currentTab === 'brush' ? 'brush' : currentTab === 'select' ? 'select' : 'browse');
   $('#selBar').hidden = true;
   clearOverlay();
   if (!editor) return;
@@ -819,7 +819,7 @@ function drawOverlay() {
 
 let activePointerId = null; // 当前拖动的那根手指/鼠标；第二指不劫持选框（改走 pinch 缩放）
 overlay.addEventListener('pointerdown', e => {
-  if (!hasImg()) return;
+  if (!hasImg() || (e.pointerType === 'mouse' && e.button !== 0)) return;
   if (activePointerId != null && e.pointerId !== activePointerId) return;
   activePointerId = e.pointerId;
   const p = toImage(e);
@@ -964,7 +964,7 @@ overlay.addEventListener('pointerup', e => {
   activePointerId = null;
   if (tfDrag) { tfDrag = null; if (tfQuad && mode === 'transform' && editor) editor.setTransformPreview(tfQuad); }
   if (strokeCtx) finishStroke();
-  else if (shapeDrag) commitShape();
+  else if (shapeDrag) { const p = toImage(e); shapeDrag.x1 = p.x; shapeDrag.y1 = p.y; commitShape(); }
   if (dragInfo && (dragInfo.kind === 'seldrag' || dragInfo.kind === 'lasso')) commitSelDraft();
   if(dragInfo?.kind==='text' && dragInfo.moved) editor.endOp();
   dragInfo = null;
@@ -1003,7 +1003,9 @@ overlay.addEventListener('dblclick', () => { if (mode === 'transform') exitTrans
       if(dragInfo?.kind==='text' && dragInfo.moved) editor.endOp();
   dragInfo = null; tfDrag = null; activePointerId = null;
       if (strokeCtx) finishStroke();
-      if (selDraft) { selDraft = null; drawOverlay(); }
+      if (selDraft) { selDraft = null; }
+      if (shapeDrag) { shapeDrag = null; }
+      drawOverlay();
     } else if (pts.size === 1 && mode === 'browse' && view.s > 1) {
       pan = { id: e.pointerId, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
     }
@@ -2431,10 +2433,19 @@ function commitShape() {
   if(!$('#chkShapeStroke').checked && (shapeTool==='line'||!$('#chkShapeFill').checked)){
     setStatus('请启用描边或填充，直线需要描边'); return;
   }
-  if (shapeTool !== 'line' && (Math.abs(d.x1 - d.x0) < 2 || Math.abs(d.y1 - d.y0) < 2)) { setStatus('形状太小，没有画'); return; }
+  if (shapeTool !== 'line' && Math.abs(d.x1 - d.x0) < 2 && Math.abs(d.y1 - d.y0) < 2) { setStatus('形状太小，没有画'); return; }
   if (activeIsAdj() && editor.getMaskTarget()==null) { setStatus('当前是调整图层，没有像素可以画形状，请先切换到像素图层'); return; }
   const sz = imgSize();
   if (!sz) return;
+  if (Math.max(d.x0,d.x1) < 0 || Math.min(d.x0,d.x1) > sz.w || Math.max(d.y0,d.y1) < 0 || Math.min(d.y0,d.y1) > sz.h) {
+    setStatus('形状完全在画布外，没有画'); return;
+  }
+  const layersNow = editor.getLayers(), activeNow = layersNow[editor.getActiveLayerIndex()];
+  const maskId = editor.getMaskTarget();
+  const targetNow = maskId != null ? layersNow.find(l => l.id === maskId && l.hasMask) : activeNow;
+  if (!targetNow) { setStatus('绘制目标已失效，请重新选择图层或蒙版'); return; }
+  if (!targetNow.visible) { setStatus('目标图层已隐藏，形状画了也看不见，请先显示图层'); return; }
+  if (targetNow.opacity === 0) { setStatus('目标图层不透明度为 0，形状画了也看不见'); return; }
   const tmp = document.createElement('canvas');
   tmp.width = sz.w; tmp.height = sz.h;
   const tctx = tmp.getContext('2d');
@@ -2463,7 +2474,10 @@ function commitShape() {
       tctx.stroke();
     }
   }
-  call(() => editor.stampCanvas(tmp, (SHAPE_KINDS.find(k => k[0] === shapeTool) || [])[1] || '形状'), '形状绘制失败').then(ok => { if (ok) afterOp('形状已绘制'); });
+  let result = null;
+  call(() => { result = editor.stampCanvas(tmp, (SHAPE_KINDS.find(k => k[0] === shapeTool) || [])[1] || '形状'); return result && result.ok; }, '形状绘制失败')
+    .then(ok => { if (ok) afterOp(result.onMask ? '形状已画到「' + result.layerName + '」的蒙版' : '形状已绘制');
+                   else if (result && result.reason) setStatus(result.reason); });
 }
 
 /* overlay 上的形状预览与笔尖圆圈 */
@@ -2474,7 +2488,7 @@ function drawBrushOverlay(ctx, ox, oy, sx, sy, dpr) {
     const geom = window.MTBrush.shapeGeom(shapeTool, shapeDrag.x0, shapeDrag.y0, shapeDrag.x1, shapeDrag.y1, shapeOpt());
     ctx.save();
     ctx.beginPath();
-    if (geom.type === 'roundRect') ctx.roundRect(X(geom.x),Y(geom.y),geom.w*sx,geom.h*sy,geom.r*Math.min(sx,sy));
+    if (geom.type === 'roundRect') { if (ctx.roundRect) ctx.roundRect(X(geom.x),Y(geom.y),geom.w*sx,geom.h*sy,geom.r*Math.min(sx,sy)); else ctx.rect(X(geom.x),Y(geom.y),geom.w*sx,geom.h*sy); }
     else if (geom.type === 'rect') ctx.rect(X(geom.x), Y(geom.y), geom.w * sx, geom.h * sy);
     else if (geom.type === 'ellipse') ctx.ellipse(X(geom.cx), Y(geom.cy), Math.max(0, geom.rx * sx), Math.max(0, geom.ry * sy), 0, 0, Math.PI * 2);
     else if (geom.type === 'line') { ctx.moveTo(X(geom.x0), Y(geom.y0)); ctx.lineTo(X(geom.x1), Y(geom.y1)); }
@@ -3324,7 +3338,7 @@ for(const def of ADJUST.filter(def=>['exposure','contrast','temperature','satura
   const input=document.createElement('input');
   input.type='range';input.min=def.min;input.max=def.max;input.step=def.step;input.value=0;
   label.append(def.label,input);
-  input.oninput=()=>{editor.setAdjust({[def.key]:Number(input.value)});bumpChange();};
+  input.oninput=()=>{editor.setAdjust({[def.key]:Number(input.value)},{local:true});bumpChange();};
   input.onchange=()=>{checkpoint('调整局部蒙版');syncUIFromEngine();};
   $('#maskAdjustSliders').append(label);
   localSliders.set(def.key,input);
@@ -3334,7 +3348,7 @@ function syncLocalSliders(){
   const enabled=layer?.kind==='adj' && layer.hasMask && layer.maskEnabled;
   $('#maskAdjustSliders').hidden=!enabled;
   if(enabled) {
-    const values=editor.getAdjust();
+    const values=editor.getAdjust({local:true});
     for(const [key,input] of localSliders)input.value=values[key];
   }
 }

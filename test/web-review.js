@@ -42,7 +42,7 @@
  showCompare();assert(compareView.classList.contains('on'),'hold');hideCompare();
  setCompare(true);assert(cmpCv.width===128,'compare');setCompare(false);
  assert(editor.getTexts().length===1&&editor.getLayers().length===2,'project');
- editor.exportRecipe();
+ assert(!editor.exportRecipe,'recipe removed');
  for(const modify of [p=>p.docW++,p=>p.docW=1e6,p=>p.layers[0].opacity='bad',p=>p.layers[0].image='invalid']){
    const bad=structuredClone(proj);modify(bad);let failed=false;
    try{await editor.importProject(bad)}catch(e){failed=true} assert(failed&&editor.getSize().w===128,'reject');
@@ -121,12 +121,7 @@
  assert(MTNLEdit.plan(MTNL.parseInstruction('曝光增加0.5 EV')).params.exposure===0.5,'EV');
  assert(!MTNL.parseInstruction('锐化设为-20').ops.length,'sharpen bounds');
  assert(MTNL.parseInstruction('亮度设为负二十').ops[0].delta===-20,'Chinese negative');
- const initial=JSON.stringify(editor.getAdjust());
- const malformed=editor.exportRecipe();
- malformed.layers[0].opacity='invalid';
- let rejected=false;
- try {await editor.applyRecipe(malformed);} catch {rejected=true;}
- assert(rejected && JSON.stringify(editor.getAdjust())===initial,'atomic recipe validation');
+ assert(!editor.applyRecipe,'recipe apply removed');
  $('#expScale').value='preset:1080';
  assert(expTargetSize().w===1080,'size preset');
 
@@ -151,7 +146,7 @@
  editor.loadCanvas(c);
  editor.selRect(0,0,40,60);
  assert(editor.createLocalMask(),'create adjustment mask');
- editor.setAdjust({brightness:-50});
+ editor.setAdjust({brightness:-50},{local:true});
  const local=editor.renderFullCanvas().getContext('2d');
  assert(local.getImageData(5,5,1,1).data[0]<local.getImageData(85,5,1,1).data[0],'masked adjustment leaves other pixels alone');
  editor.loadCanvas(c);

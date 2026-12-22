@@ -276,7 +276,12 @@
   // 在 2D 上下文上描出形状路径（调用方决定 fill/stroke）
   function tracePath(ctx, geom) {
     ctx.beginPath();
-    if (geom.type === 'roundRect') ctx.roundRect(geom.x,geom.y,geom.w,geom.h,geom.r);
+    if (geom.type === 'roundRect') {
+      if (ctx.roundRect) ctx.roundRect(geom.x,geom.y,geom.w,geom.h,geom.r);
+      else { var r=Math.min(geom.r,geom.w/2,geom.h/2),x=geom.x,y=geom.y,w=geom.w,h=geom.h;
+        ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+        ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath(); }
+    }
     else if (geom.type === 'rect') ctx.rect(geom.x, geom.y, geom.w, geom.h);
     else if (geom.type === 'ellipse') ctx.ellipse(geom.cx, geom.cy, Math.max(0, geom.rx), Math.max(0, geom.ry), 0, 0, Math.PI * 2);
     else if (geom.type === 'line') { ctx.moveTo(geom.x0, geom.y0); ctx.lineTo(geom.x1, geom.y1); }

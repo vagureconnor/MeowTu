@@ -51,13 +51,14 @@
   const rangeOptions=group('mask-tool-options',labeled('容差',tolerance));
   const toolButtons=new Map();
   let chosen=null, gesture=null, hover=null, activeId=null, listSignature='', preview=null;
+  let moveMode=false, moveBox=null, moveDrag=null;
   const maskRows=()=>editor.getLayers().filter(layer=>layer.kind==='adj' && layer.hasMask);
   const current=()=>editor.getLayers()[editor.getActiveLayerIndex()];
   const local=()=>current()?.id===activeId && maskRows().find(layer=>layer.id===activeId);
   let manualNew=false;
 
   function clearTool() {
-    chosen=null;gesture=null;hover=null;
+    chosen=null;gesture=null;hover=null;moveMode=false;moveBox=null;moveDrag=null;
     for(const item of toolButtons.values())item.setAttribute('aria-pressed','false');
     brushOptions.hidden=rangeOptions.hidden=true;
     if(mode==='mask')setMode('browse');
@@ -87,7 +88,7 @@
     const item=button(label,()=>{
       if(!hasImg()){setStatus('先打开一张图片');return;}
       for(const entry of toolButtons.values())entry.setAttribute('aria-pressed',String(entry===item));
-      chosen=id;gesture=null;
+      chosen=id;gesture=null;moveMode=false;moveBox=null;
       toolHint.textContent=hint;
       brushOptions.hidden=id!=='brush';
       rangeOptions.hidden=!['color','luminance'].includes(id);
@@ -123,6 +124,12 @@
     button('删除蒙版',()=>{
       if(local() && editor.deleteLayer())afterOp('已删除蒙版');
     }));
+  const numInput=(label)=>make('input','',{type:'number','aria-label':label,step:1});
+  const moveX=numInput('蒙版 X'),moveY=numInput('蒙版 Y'),moveW=numInput('蒙版宽'),moveH=numInput('蒙版高');
+  function syncMoveInputs(){
+    const box=moveBox||(local()?editor.maskBBox(activeId):null);
+    if(box){moveX.value=Math.round(box.x);moveY.value=Math.round(box.y);moveW.value=Math.round(box.w);moveH.value=Math.round(box.h);}
+  }
   editControls.append(
     button('反相范围',()=>{
       if(!local())return;
@@ -140,13 +147,13 @@
     label.append(output);
     control.oninput=()=>{
       if(!local())return;
-      editor.setAdjust({[key]:Number(control.value)});
+      editor.setAdjust({[key]:Number(control.value)},{local:true});
       bumpChange();
     };
     control.onchange=()=>{checkpoint('局部调色');syncUIFromEngine();};
     label.ondblclick=event=>{
       if(event.target===control || !local())return;
-      editor.setAdjust({[key]:0});bumpChange();checkpoint('重置局部调色');syncUIFromEngine();
+      editor.setAdjust({[key]:0},{local:true});bumpChange();checkpoint('重置局部调色');syncUIFromEngine();
     };
     editControls.append(label);
     sliders.set(key,[control,output,param.step]);
@@ -156,6 +163,26 @@
     group('mask-area-actions',
       button('应用填充',()=>{if(local() && editor.setLocalMaskFill(fillColor.value,Number(fillOpacity.value)/100))afterOp('已填充蒙版范围');}),
       button('移除填充',()=>{if(local()?.maskFill && editor.setLocalMaskFill(null))afterOp('已移除填充');})),
+    make('h3','移动 / 缩放蒙版'),
+    button('移动/缩放蒙版',()=>{
+      if(!local())return;
+      moveBox=editor.maskBBox(activeId);
+      if(!moveBox){setStatus('这个蒙版没有可移动的范围（覆盖为空或全图均匀）');return;}
+      chosen=null;moveMode=true;setMode('mask');overlay.style.cursor='move';
+      syncMoveInputs();drawOverlay();
+      setStatus('拖框内移动、拖角/边缩放，松手生效；也可改下方数值');
+    }),
+    group('mask-move-nums',
+      labeled('X',moveX),labeled('Y',moveY),labeled('宽',moveW),labeled('高',moveH)),
+    button('按数值应用位置大小',()=>{
+      if(!local())return;
+      const box=editor.maskBBox(activeId);if(!box){setStatus('没有可移动的范围');return;}
+      const nx=Number(moveX.value),ny=Number(moveY.value),nw=Number(moveW.value),nh=Number(moveH.value);
+      if(![nx,ny,nw,nh].every(Number.isFinite)||nw<2||nh<2){setStatus('位置/大小数值无效');return;}
+      if(editor.transformMask(activeId,nx-box.x,ny-box.y,nw/box.w,nh/box.h,box.x,box.y)){
+        moveBox=editor.maskBBox(activeId);syncMoveInputs();afterOp('已移动/缩放蒙版');drawOverlay();
+      }else setStatus('位置大小没有变化');
+    }),
     maskSettings);
   root.append(
     group('mask-heading',make('h2','蒙版'),newMask),
@@ -203,7 +230,8 @@
         fillColor.value=fill?.color ?? '#438acc';
         fillOpacity.value=fill ? Math.round(fill.opacity*100) : 40;
       }
-      const settings=editor.getAdjust();
+      if(!moveMode)syncMoveInputs();
+      const settings=editor.getAdjust({local:true});
       for(const [key,[control,output,step]] of sliders){
         control.value=settings[key];
         output.value=Number(settings[key]).toFixed(step<1?2:0);
@@ -240,6 +268,40 @@
     } catch(error){setStatus('无法绘制蒙版：'+error.message);}
   }
   function handlePointer(event) {
+    if(moveMode && mode==='mask' && hasImg() && moveBox){
+      event.stopImmediatePropagation();
+      const point=documentPoint(event);
+      const rect=editorCanvas.getBoundingClientRect(), dim=imgSize();
+      const tolX=18*dim.w/Math.max(1,rect.width), tolY=18*dim.h/Math.max(1,rect.height);
+      if(event.type==='pointerdown'){
+        if(event.button!==0||moveDrag)return;
+        const b=moveBox;
+        const handles=[['nw',b.x,b.y],['n',b.x+b.w/2,b.y],['ne',b.x+b.w,b.y],['e',b.x+b.w,b.y+b.h/2],
+          ['se',b.x+b.w,b.y+b.h],['s',b.x+b.w/2,b.y+b.h],['sw',b.x,b.y+b.h],['w',b.x,b.y+b.h/2]];
+        const hit=handles.find(([,hx,hy])=>Math.abs(point[0]-hx)<tolX&&Math.abs(point[1]-hy)<tolY);
+        if(hit)moveDrag={id:event.pointerId,kind:hit[0],start:point,orig:{...b}};
+        else if(point[0]>=b.x&&point[0]<=b.x+b.w&&point[1]>=b.y&&point[1]<=b.y+b.h)
+          moveDrag={id:event.pointerId,kind:'move',start:point,orig:{...b}};
+        if(moveDrag)overlay.setPointerCapture(event.pointerId);
+      }else if(event.type==='pointermove'&&moveDrag?.id===event.pointerId){
+        const dx=point[0]-moveDrag.start[0],dy=point[1]-moveDrag.start[1],o=moveDrag.orig,k=moveDrag.kind;
+        let b={...o};
+        if(k==='move'){b.x=o.x+dx;b.y=o.y+dy;}
+        else{
+          if(k.includes('e'))b.w=Math.max(2,o.w+dx);
+          if(k.includes('s'))b.h=Math.max(2,o.h+dy);
+          if(k.includes('w')){b.x=Math.min(o.x+o.w-2,o.x+dx);b.w=o.w-(b.x-o.x);}
+          if(k.includes('n')){b.y=Math.min(o.y+o.h-2,o.y+dy);b.h=o.h-(b.y-o.y);}
+        }
+        moveBox=b;syncMoveInputs();
+      }else if(moveDrag?.id===event.pointerId){
+        const o=moveDrag.orig,b=moveBox;moveDrag=null;
+        if(event.type==='pointerup'&&editor.transformMask(activeId,b.x-o.x,b.y-o.y,b.w/o.w,b.h/o.h,o.x,o.y)){
+          moveBox=editor.maskBBox(activeId);syncMoveInputs();afterOp('已移动/缩放蒙版');
+        }else moveBox=editor.maskBBox(activeId);
+      }
+      drawOverlay();return;
+    }
     if(mode!=='mask' || !chosen || !hasImg())return;
     event.stopImmediatePropagation();
     if(event.type==='pointerdown'){
@@ -301,6 +363,13 @@
         preview={key,source,image};
       }
       ctx.drawImage(preview.image,x,y,dim.w*sx,dim.h*sy);
+    }
+    if(moveMode&&moveBox){
+      const b=moveBox;ctx.save();ctx.strokeStyle='#2456a6';ctx.lineWidth=2*dpr;ctx.setLineDash([]);
+      ctx.strokeRect(x+b.x*sx,y+b.y*sy,b.w*sx,b.h*sy);ctx.fillStyle='#fff';
+      for(const [hx,hy] of [[b.x,b.y],[b.x+b.w/2,b.y],[b.x+b.w,b.y],[b.x+b.w,b.y+b.h/2],[b.x+b.w,b.y+b.h],[b.x+b.w/2,b.y+b.h],[b.x,b.y+b.h],[b.x,b.y+b.h/2]]){
+        ctx.beginPath();ctx.rect(x+hx*sx-5*dpr,y+hy*sy-5*dpr,10*dpr,10*dpr);ctx.fill();ctx.stroke();}
+      ctx.restore();return;
     }
     if(mode!=='mask')return;
     ctx.save();

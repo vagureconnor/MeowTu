@@ -22,8 +22,6 @@
   // 格式本体自研（PhotoCraft 的 PSD/ORA 是二进制栈，只参考其分层文档的字段构成）。
   var PROJECT_FORMAT = 'meowtu-project';
   var PROJECT_VERSION = 1;
-  var RECIPE_FORMAT = 'meowtu-recipe';
-  var RECIPE_VERSION = 1;
 
   // ---------------- 基础工具 ----------------
 
@@ -901,10 +899,10 @@
         hasImage: layers.length > 0,
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
-        filter: activeFilter,
-        filterParams: copyJSON(filterParams),
-        adj: copyJSON(adjState),
-        lut: copyJSON(lutState),
+        filter: (function(){var g=globalLayerForRead();return g?g.filter:null;})(),
+        filterParams: (function(){var g=globalLayerForRead();return g?copyJSON(g.filterParams):null;})(),
+        adj: (function(){var g=globalLayerForRead();return g?copyJSON(g.adj):null;})(),
+        lut: (function(){var g=globalLayerForRead();return g?copyJSON(g.lut):null;})(),
         layers: layersMeta(),
         activeLayer: activeIdx,
         history: historyInfo(),
@@ -1556,6 +1554,19 @@
       return out;
     }
 
+
+    // 全局编辑作用域：活动层带蒙版（局部蒙版/图层蒙版）时，全局调节/滤镜/LUT/曲线
+    // 不能写进该层（否则只在蒙版区域生效），路由到栈顶全图调整层。
+    function isLocalTarget(L){return !!L && !!L.mask && L.maskEnabled && L.scope!=='whole';}
+    function wholeLayer(){return layers.find(function(l){return l.scope==='whole'&&!l.autoOptimized;})||null;}
+    function globalLayerForRead(){var L=curLayer();return isLocalTarget(L)?wholeLayer():L;}
+    function ensureGlobalTarget(){
+      var L=curLayer(); if(!isLocalTarget(L))return L;
+      var w=wholeLayer();
+      if(w)layers.splice(layers.indexOf(w),1);
+      else{w=makeLayer(null,'全图调整','adj');w.scope='whole';}
+      layers.push(w);activeIdx=layers.length-1;maskTargetId=null;pullActive();return w;
+    }
     var editor = {
 
       // ----- 载入 -----
@@ -1624,7 +1635,8 @@
 
       // ----- 调节 / 曲线（作用于活动层） -----
 
-      setAdjust: function (partial) {
+      setAdjust: function (partial, opts) {
+        if(!(opts&&opts.local))ensureGlobalTarget();
         if (partial) {
           for (var i = 0; i < PARAM_DEFS.length; i++) {
             var key = PARAM_DEFS[i][0];
@@ -1637,7 +1649,7 @@
         return editor;
       },
 
-      getAdjust: function () { return copyParams(params); },
+      getAdjust: function (opts) { if(opts&&opts.local)return copyParams(params); var g=globalLayerForRead(); return g?copyParams(g.params):copyParams(freshParams()); },
 
       /** 把活动层的调节+曲线+滤镜（及待生效文字）烘焙进活动层画布并推撤销栈（一步）。 */
       commitAdjust: function () {
@@ -1717,6 +1729,7 @@
         return true;
       },
       resetAdjust: function () {
+        ensureGlobalTarget();
         // 「重置全部」：调节+曲线+高级调整+滤镜+LUT 一并清掉，不留残余效果
         params = freshParams();
         curvePts = freshCurvePoints();
@@ -1729,6 +1742,7 @@
 
       /** 部分更新活动层曲线：只替换传入的通道（rgb/r/g/b），点为 [x,y] 数组（0..255）。 */
       setCurves: function (curves) {
+        ensureGlobalTarget();
         if (curves) {
           for (var i = 0; i < CURVE_KEYS.length; i++) {
             var key = CURVE_KEYS[i];
@@ -1744,7 +1758,7 @@
         return editor;
       },
 
-      getCurves: function () { return copyCurves(curvePts); },
+      getCurves: function () { var g=globalLayerForRead(); return copyCurves(g?g.curvePts:freshCurvePoints()); },
 
       // ----- 滤镜（状态式，归属活动层；实现位于 filters.js） -----
 
@@ -1754,8 +1768,8 @@
         if (!layers.length) return false;
         var F = window.MTFilters;
         if (!F || typeof F.apply !== 'function') return false; // 不存在时静默跳过
-        if (activeFilter === name) return true; // 已是该滤镜：不重复应用、不叠加
-        beginDiscrete('滤镜');
+        var g0=globalLayerForRead(); if (g0 && g0.filter === name) return true;
+        beginDiscrete('滤镜'); ensureGlobalTarget();
         activeFilter = name;
         filterParams = null; // 换滤镜：参数回到新滤镜的默认值
         bindActive();
@@ -1765,8 +1779,8 @@
 
       /** 取消活动层滤镜，回到无滤镜状态（同样可撤销）。 */
       clearFilter: function () {
-        if (!layers.length || !activeFilter) return false;
-        beginDiscrete('清除滤镜');
+        var g0=globalLayerForRead(); if (!layers.length || !g0 || !g0.filter) return false;
+        beginDiscrete('清除滤镜'); ensureGlobalTarget();
         activeFilter = null;
         filterParams = null;
         bindActive();
@@ -1774,14 +1788,14 @@
         return true;
       },
 
-      getFilter: function () { return activeFilter; },
+      getFilter: function () { var g=globalLayerForRead(); return g?g.filter:null; },
 
-      getFilterParams: function () { return copyJSON(filterParams); },
+      getFilterParams: function () { var g=globalLayerForRead(); return g?copyJSON(g.filterParams):null; },
 
       /** 实时设置活动层滤镜及其参数（参数对话框拖动预览用）：只渲染、不入撤销栈；
        *  确认时由 checkpointAdjust 记一步，取消时用打开前的值调回来即可。 */
       setFilterLive: function (id, paramsObj) {
-        if (!layers.length) return false;
+        if (!layers.length) return false; ensureGlobalTarget();
         activeFilter = id || null;
         filterParams = paramsObj ? copyJSON(paramsObj) : null;
         bindActive();
@@ -1792,27 +1806,28 @@
       /** 实时替换活动层的高级调整状态（调节页滑杆用）：只渲染、不入撤销栈，
        *  松手时由 checkpointAdjust 记一步。传 null = 关闭全部调整。 */
       setAdj: function (adj) {
-        if (!layers.length) return false;
+        if (!layers.length) return false; ensureGlobalTarget();
         adjState = adj ? copyJSON(adj) : null;
         bindActive();
         render();
         return true;
       },
 
-      getAdj: function () { return copyJSON(adjState); },
+      getAdj: function () { var g=globalLayerForRead(); return g?copyJSON(g.adj):null; },
 
       // ----- LUT 调色（状态式，归属活动层；实现位于 lut.js，管线在 adj 之后、滤镜之前） -----
 
-      getLut: function () { return copyJSON(lutState); },
+      getLut: function () { var g=globalLayerForRead(); return g?copyJSON(g.lut):null; },
 
       /** 点选一个 LUT（状态式：替换当前 LUT，一步可撤销；同 id+同 cube 再点不叠加）。 */
       applyLut: function (state) {
         if (!layers.length || !state || !state.id) return false;
         var next = copyJSON(state);
         if (typeof next.strength !== 'number') next.strength = 100;
-        if (lutState && lutState.id === next.id && lutState.cube === next.cube &&
-            lutState.strength === next.strength) return true;
-        beginDiscrete('LUT 调色');
+        var gl=globalLayerForRead();
+        if (gl && gl.lut && gl.lut.id === next.id && gl.lut.cube === next.cube &&
+            gl.lut.strength === next.strength) return true;
+        beginDiscrete('LUT 调色'); ensureGlobalTarget();
         lutState = next;
         bindActive();
         endDiscrete();
@@ -1820,8 +1835,8 @@
       },
 
       clearLut: function () {
-        if (!layers.length || !lutState) return false;
-        beginDiscrete('清除 LUT');
+        var g0=globalLayerForRead(); if (!layers.length || !g0 || !g0.lut) return false;
+        beginDiscrete('清除 LUT'); ensureGlobalTarget();
         lutState = null;
         bindActive();
         endDiscrete();
@@ -1831,7 +1846,7 @@
       /** 实时设置 LUT（强度滑杆拖动/调色墙悬停预览用）：只渲染、不入撤销栈；
        *  松手时由 checkpointAdjust 记一步。 */
       setLutLive: function (state) {
-        if (!layers.length) return false;
+        if (!layers.length) return false; ensureGlobalTarget();
         lutState = state ? copyJSON(state) : null;
         bindActive();
         render();
@@ -2137,7 +2152,7 @@
         if(!layers.length || !selCount)return false;
         const mask=selCanvas();
         beginDiscrete('局部调整蒙版');
-        const layer=makeLayer(null,'局部蒙版','adj');
+        const layer=makeLayer(null,'局部蒙版','adj'); layer.scope='local';
         setLayerMask(layer,mask);
         layers.splice(++activeIdx,0,layer);
         maskTargetId=null;
@@ -2243,6 +2258,42 @@
         return true;
       },
 
+
+      /** 移动/缩放蒙版（栅格整体变换）：dx/dy 平移，sx/sy 绕 (cx,cy) 缩放。一步撤销。 */
+      transformMask: function (id, dx, dy, sx, sy, cx, cy) {
+        var L = layers.find(function(l){return l.id===id;}) || maskTargetLayer() || curLayer();
+        if(!L || !L.mask) return false;
+        if(![dx,dy,sx,sy,cx,cy].every(Number.isFinite) || sx<=0.02 || sy<=0.02) return false;
+        if(Math.abs(dx)<0.5 && Math.abs(dy)<0.5 && Math.abs(sx-1)<0.002 && Math.abs(sy-1)<0.002) return false;
+        // 背景填充：局部蒙版填黑(0)；图层蒙版填四角平均灰度，避免移动后其余区域被误隐藏
+        var src=L.mask, sctx=src.getContext('2d',{willReadFrequently:true});
+        var fill=0;
+        if(L.scope!=='local'){
+          var pts=[[0,0],[docW-1,0],[0,docH-1],[docW-1,docH-1]],sum=0;
+          pts.forEach(function(pt){sum+=sctx.getImageData(pt[0],pt[1],1,1).data[0];});
+          fill=Math.round(sum/4);
+        }
+        beginDiscrete('移动/缩放蒙版');
+        var c=makeCanvas(docW,docH), x=c.getContext('2d');
+        x.fillStyle='rgb('+fill+','+fill+','+fill+')'; x.fillRect(0,0,docW,docH);
+        x.translate(cx+dx,cy+dy); x.scale(sx,sy); x.translate(-cx,-cy);
+        x.drawImage(src,0,0);
+        setLayerMask(L,c);
+        endDiscrete();
+        return true;
+      },
+      maskBBox: function (id) {
+        var L=layers.find(function(l){return l.id===id;})||maskTargetLayer()||curLayer();
+        if(!L||!L.mask)return null;
+        var cov=maskBytesAt({...L,_mb:null,maskDensity:100,maskFeather:0},docW,docH);
+        var fill=L.scope==='local'?0:null;
+        var minX=docW,minY=docH,maxX=-1,maxY=-1;
+        for(var yy=0;yy<docH;yy++)for(var xx=0;xx<docW;xx++){var v=cov[yy*docW+xx];
+          var on=fill===0?v>8:Math.abs(v-(fill||0))>8;
+          if(on){if(xx<minX)minX=xx;if(xx>maxX)maxX=xx;if(yy<minY)minY=yy;if(yy>maxY)maxY=yy;}}
+        if(maxX<0)return null;
+        return {x:minX,y:minY,w:maxX-minX+1,h:maxY-minY+1};
+      },
       // ----- 选区（编辑器级；算法在 selection.js，逐项翻译自 PhotoCraft） -----
       // 选区本身不进撤销栈；受选区约束的编辑（管线/删除/填充）照常可撤销。
 
@@ -2386,7 +2437,7 @@
           dd[j] = Math.round((r * k + dd[j] * ad * (1 - k)) / ao);
           dd[j + 1] = Math.round((g * k + dd[j + 1] * ad * (1 - k)) / ao);
           dd[j + 2] = Math.round((b * k + dd[j + 2] * ad * (1 - k)) / ao);
-          dd[j + 3] = Math.round(ao * 255);
+          dd[j + 3] = Math.round(ao * 255); changed++;
         }
         ctx.putImageData(img, 0, 0);
         setLayerCanvas(L, c);
@@ -2592,19 +2643,18 @@
         var onMask = maskTargetId!=null && layers.some(l=>l.id===maskTargetId && l.mask);
         var L = onMask ? maskTargetLayer() : curLayer();
         if(!L || (onMask ? !L.mask : L.kind==='adj')) return false;
-        beginDiscrete(label || '形状');
         var c=cloneCanvas(onMask ? L.mask : L.canvas);
         var ctx = c.getContext('2d', { willReadFrequently: true });
         var img = ctx.getImageData(0, 0, docW, docH), dd = img.data;
         var sd = fitToDoc(src).getContext('2d', { willReadFrequently: true }).getImageData(0, 0, docW, docH).data;
-        var sel = (selMask && selCount > 0) ? selMask : null;
+        var sel = (selMask && selCount > 0) ? selMask : null; var changed=0;
         for (var i = 0, j = 0; i < docW * docH; i++, j += 4) {
           var sa = sd[j + 3] / 255;
           if (!sa) continue;
           var k = sel ? sa * sel[i] / 255 : sa;
           if(onMask){
             const gray=0.299*sd[j]+0.587*sd[j+1]+0.114*sd[j+2];
-            dd[j]=dd[j+1]=dd[j+2]=Math.round(dd[j]*(1-k)+gray*k);
+            var nv=Math.round(dd[j]*(1-k)+gray*k); if(nv!==dd[j])changed++; dd[j]=dd[j+1]=dd[j+2]=nv;
             continue;
           }
           if (!k) continue;
@@ -2613,12 +2663,14 @@
           dd[j] = Math.round((sd[j] * k + dd[j] * ad * (1 - k)) / ao);
           dd[j + 1] = Math.round((sd[j + 1] * k + dd[j + 1] * ad * (1 - k)) / ao);
           dd[j + 2] = Math.round((sd[j + 2] * k + dd[j + 2] * ad * (1 - k)) / ao);
-          dd[j + 3] = Math.round(ao * 255);
+          dd[j + 3] = Math.round(ao * 255); changed++;
         }
+        if(!changed)return {ok:false,reason:sel?'形状完全在选区外，没有画上':'形状没有产生可见变化（可能颜色相同或在画布外）',changedPixels:0};
+        beginDiscrete(label || '形状');
         ctx.putImageData(img, 0, 0);
         if(onMask) setLayerMask(L,c); else setLayerCanvas(L, c);
         endDiscrete();
-        return true;
+        return {ok:true,changedPixels:changed,onMask:onMask,layerName:L.name};
       },
 
       // ----- 复合操作事务（一句话修图 / 一键换背景共用）：beginOp..endOp 之间
@@ -2835,94 +2887,6 @@
           return editor.getSize();
         });
       },
-
-      // ----- 修图配方（.meowtu-recipe：只存各层编辑状态，不含像素） -----
-
-      /** 导出配方：以快照为蓝本剥掉像素 canvas；蒙版以 PNG dataURL 随配方走（套用时按目标尺寸缩放），
-       *  其余层状态字段与工程文件同构。 */
-      exportRecipe: function () {
-        if (!layers.length) return null;
-        var s = snapshotState();
-        return {
-          format: RECIPE_FORMAT, version: RECIPE_VERSION,
-          layers: s.layers.map(function (sl) {
-            return {
-              kind: sl.kind, visible: sl.visible, opacity: sl.opacity, blendMode: sl.blendMode,
-              params: sl.params, curves: sl.curves, filter: sl.filter,
-              filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut,
-              mask: sl.mask ? sl.mask.toDataURL('image/png') : null, maskEnabled: sl.maskEnabled
-            };
-          })
-        };
-      },
-
-      /** 套用配方：按层序把状态套到当前文档前 min(配方层数, 文档层数) 层，一步可撤销
-       *  （标签「应用配方」）。层数不一致时多出的配方层被忽略，返回值告知实际套用数。
-       *  格式不对直接抛中文错误且不动当前文档。 */
-      applyRecipe: async function (recipe) {
-        if (!recipe || recipe.format !== RECIPE_FORMAT || recipe.version !== RECIPE_VERSION ||
-            !Array.isArray(recipe.layers) || !recipe.layers.length || recipe.layers.length > 128)
-          throw Error('喵图配方无效，或版本与图层数不受支持');
-
-        const masks = recipe.layers.map(layer => {
-          if (!layer || !layer.params || typeof layer.params !== 'object' || Array.isArray(layer.params) ||
-              !Object.values(layer.params).every(Number.isFinite) || !layer.curves ||
-              CURVE_KEYS.some(key => layer.curves[key] != null && !Array.isArray(layer.curves[key])) ||
-              layer.opacity != null && !Number.isFinite(layer.opacity))
-            throw Error('配方图层参数无效');
-          if (layer.lut?.id === 'custom') window.MTLut.parseCube(layer.lut.cube);
-          return layer.mask == null ? null : pngDimensions(layer.mask);
-        });
-        if (masks.reduce((sum,size) => sum + (size ? size.w*size.h : 0),0) > 96000000)
-          throw Error('配方蒙版总尺寸过大');
-        if (!layers.length) return { applied: 0, total: recipe.layers.length, masks: 0 };
-        const before = snapshotState();
-        const liveLayers = layers.slice(), sources = layers.map(l=>[l.canvas,l.mask,l.rev,l.maskRev]);
-        const settings = state => JSON.stringify(state,(key,value) =>
-          key === 'canvas' || key === 'mask' || key === 'original' ? undefined : value);
-        const parity = settings(before);
-        const width = docW, height = docH;
-        const count = Math.min(recipe.layers.length,layers.length);
-        if (masks.slice(0,count).filter(Boolean).length * width * height > 96000000)
-          throw Error('缩放后的配方蒙版总尺寸过大');
-        let appliedMasks = 0;
-        for (let i=0;i<count;i++) {
-          const source = recipe.layers[i], target = before.layers[i];
-          target.visible = source.visible !== false;
-          target.opacity = source.opacity == null ? 1 : clamp(source.opacity,0,1);
-          target.blendMode = BLEND_MODE_LIST.includes(source.blendMode) ? source.blendMode : 'normal';
-          for (const [key,min,max] of PARAM_DEFS)
-            target.params[key] = clamp(source.params[key] ?? 0,min,max);
-          target.curves = freshCurvePoints();
-          for (const key of CURVE_KEYS)
-            if (source.curves[key]) target.curves[key] = sanitizePoints(source.curves[key]) || target.curves[key];
-          target.filter = source.filter || null;
-          target.filterParams = copyJSON(source.filterParams);
-          target.adj = copyJSON(source.adj);
-          target.lut = copyJSON(source.lut);
-          if (target.kind !== 'adj') target.style = copyJSON(source.style);
-          if ('mask' in source) {
-            target.mask = null;
-            if (masks[i]) {
-              const decoded = await decodeDataURL(source.mask);
-              target.mask = makeCanvas(width,height);
-              target.mask.getContext('2d').drawImage(decoded,0,0,width,height);
-              appliedMasks++;
-            }
-            target.maskEnabled = source.maskEnabled !== false;
-          }
-        }
-        if (docW !== width || docH !== height || layers.length !== liveLayers.length ||
-            layers.some((l,i) => l !== liveLayers[i] || [l.canvas,l.mask,l.rev,l.maskRev].some((v,j)=>v!==sources[i][j])) ||
-            settings(snapshotState()) !== parity)
-          throw Error('套用配方期间文档有变动，请重试');
-        beginDiscrete('应用配方');
-        restoreState(before);
-        trimHistory();
-        return { applied: count, total: recipe.layers.length, masks: appliedMasks,
-                 legacyMasks: recipe.layers.some(layer => !('mask' in layer)) };
-      },
-
       /** 活动层全分辨率「已生效」画布（抠图取输入用：只抠活动层）。 */
       renderActiveLayerCanvas: function () {
         if (!layers.length) return null;
@@ -3098,7 +3062,6 @@
   window.MT = {
     createEditor: createEditor,
     blend: { list: BLEND_MODE_LIST.slice(), apply255: blendApply255 },
-    project: { format: PROJECT_FORMAT, version: PROJECT_VERSION },
-    recipe: { format: RECIPE_FORMAT, version: RECIPE_VERSION }
+    project: { format: PROJECT_FORMAT, version: PROJECT_VERSION }
   };
 })();
