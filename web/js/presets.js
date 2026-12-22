@@ -64,7 +64,7 @@
     const panel = node('div', null, { class: 'mt-presets-panel' });
     details.append(node('summary', label), panel);
     panel.append(...children);
-    const pageEl = document.querySelector('.page[data-page="' + page + '"]');
+    const pageEl = page==='select' ? $('#localMasks') : document.querySelector('.page[data-page="' + page + '"]');
     if (anchor) anchor.after(details);
     else pageEl.append(details);
     return details;
@@ -471,6 +471,8 @@
     end.setUint32(16, offset, true);
     return new Blob([...chunks, ...directory, end.buffer], { type: 'application/zip' });
   }
+
+
 
   const dpi = input('打印密度 DPI', { type: 'number', min: '1', max: '2400', value: '300' });
   const printSize = node('output', '', { 'aria-live': 'polite' });

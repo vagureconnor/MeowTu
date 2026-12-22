@@ -167,7 +167,7 @@ function syncUIFromEngine() {
   try {
     const ts = typeof editor.getTexts === 'function' ? editor.getTexts() : null;
     if (ts) {
-      texts = ts.map(t => ({ id: ++textSeq, text: t.text, x: t.x, y: t.y, size: t.size, color: t.color, bold: t.bold }));
+      texts = ts.map(t => ({...t, id: ++textSeq}));
       renderTextList();
     }
   } catch (e) { /* 忽略 */ }
@@ -355,20 +355,6 @@ function switchTab(name) {
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
 
-function setTool(name) {
-  $$('.tool').forEach(t => t.classList.toggle('active', t.dataset.tool === name));
-  if (name === 'crop') { switchTab('geometry'); if (hasImg()) enterSelectMode('crop'); else setStatus('先打开一张图片，再裁剪'); }
-  else if (name === 'text') switchTab('text');
-  else if (name === 'cutout') { switchTab('cutout'); }
-  else if (name === 'perspective') { switchTab('geometry'); if (hasImg()) enterPerspectiveMode(); else setStatus('先打开一张图片，再做透视矫正'); }
-  else { // browse：退出选框类模式，保持当前标签
-    if (mode === 'crop' || mode === 'cutout' || mode === 'persp') exitSelectMode();
-    else if (mode === 'transform') exitTransform(false);
-    switchTab(currentTab);
-  }
-}
-$$('.tool').forEach(t => t.addEventListener('click', () => setTool(t.dataset.tool)));
-
 /* ---------------- 撤销 / 重做 / 保存 ---------------- */
 $('#btnUndo').addEventListener('click', async () => { if (await call(() => editor.undo(), '撤销失败')) afterOp('已撤销'); });
 $('#btnRedo').addEventListener('click', async () => { if (await call(() => editor.redo(), '重做失败')) afterOp('已重做'); });
@@ -389,9 +375,11 @@ setMode('browse');
 function enterSelectMode(m) {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   setMode(m);
-  selection = null;
+  const {w,h}=imgSize();
+  selection = m==='crop' ? {x:0,y:0,w,h} : null;
+  if(selection)resetCropRatio();
   perspQuad = null;
-  $('#selHint').textContent = m === 'crop' ? '拖出要保留的区域' : '拖出要抠的主体';
+  $('#selHint').textContent = m === 'crop' ? '拖角调整大小，拖框内移动' : '拖出要抠的主体';
   $('#selInfo').textContent = '';
   $('#selBar').hidden = false;
   sizeOverlay(); drawOverlay();
@@ -412,6 +400,7 @@ function enterPerspectiveMode() {
   setStatus('透视矫正：拖动四个角点，点确认拉直');
 }
 function exitSelectMode() {
+  backgroundAfterCut=null;
   if (mode === 'transform') { exitTransform(false); return; }
   if (mode === 'crop' || mode === 'cutout' || mode === 'persp') setMode(currentTab === 'text' ? 'text' : 'browse');
   selection = null; perspQuad = null; dragInfo = null;
@@ -419,6 +408,7 @@ function exitSelectMode() {
   clearOverlay();
 }
 $('#selCancel').addEventListener('click', () => {
+  backgroundAfterCut=null;
   if (mode === 'transform') { exitTransform(false); setStatus('已取消自由变换'); return; }
   exitSelectMode(); setStatus('已取消');
 });
@@ -646,6 +636,26 @@ function toImage(e) {
     y: (e.clientY - r.top) * s.h / r.height
   };
 }
+function resetCropRatio() {
+  const size=imgSize();
+  if(!size || mode!=='crop')return;
+  const ratio=Number($('#cropRatio').value);
+  const w=ratio ? Math.min(size.w,size.h*ratio) : size.w;
+  const h=ratio ? w/ratio : size.h;
+  selection={x:(size.w-w)/2,y:(size.h-h)/2,w,h};
+  drawOverlay();
+}
+$('#cropRatio').addEventListener('change',resetCropRatio);
+function cropCorners(box) {
+  return [[box.x,box.y],[box.x+box.w,box.y],[box.x+box.w,box.y+box.h],[box.x,box.y+box.h]];
+}
+function cropFromAnchor(ax,ay,point,ratio) {
+  const p=clampPoint({...point});
+  const dx=p.x-ax,dy=p.y-ay;
+  let w=Math.abs(dx),h=Math.abs(dy);
+  if(ratio) {w=Math.min(w,h*ratio);h=w/ratio;}
+  return {x:dx<0?ax-w:ax,y:dy<0?ay-h:ay,w,h};
+}
 function clampSel(s) {
   const sz = imgSize();
   const W = sz ? sz.w : editorCanvas.width, H = sz ? sz.h : editorCanvas.height;
@@ -792,6 +802,11 @@ function drawOverlay() {
   if (mode === 'crop') window.MTWorkspace?.cropGuide(ctx,x,y,w,h);
   ctx.strokeStyle = '#4da3ff'; ctx.lineWidth = 2 * dpr;
   ctx.strokeRect(x, y, w, h);
+  if(mode==='crop'){
+    ctx.fillStyle='#fff';
+    for(const [cx,cy] of cropCorners(selection))
+      ctx.fillRect(ox+cx*sx-4*dpr,oy+cy*sy-4*dpr,8*dpr,8*dpr);
+  }
   ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1 * dpr;
   ctx.beginPath();
   ctx.moveTo(x + w / 3, y); ctx.lineTo(x + w / 3, y + h);
@@ -868,8 +883,20 @@ overlay.addEventListener('pointerdown', e => {
       overlay.setPointerCapture(e.pointerId);
     }
   } else if (mode === 'crop' || mode === 'cutout') {
-    dragInfo = { kind: 'select', ax: p.x, ay: p.y };
-    selection = clampSel({ x: p.x, y: p.y, w: 0, h: 0 });
+    if(mode==='crop' && selection){
+      const corners=cropCorners(selection),rect=editorCanvas.getBoundingClientRect(),size=imgSize();
+      const threshold=e.pointerType==='touch'?25:14;
+      const index=corners.findIndex(([x,y])=>Math.hypot((x-p.x)*rect.width/size.w,(y-p.y)*rect.height/size.h)<threshold);
+      if(index>=0){
+        const [ax,ay]=corners[(index+2)%4];
+        dragInfo={kind:'select',ax,ay};
+      } else if(p.x>=selection.x && p.x<=selection.x+selection.w && p.y>=selection.y && p.y<=selection.y+selection.h){
+        dragInfo={kind:'cropMove',x:p.x-selection.x,y:p.y-selection.y};
+      } else dragInfo={kind:'select',ax:p.x,ay:p.y};
+    } else {
+      dragInfo={kind:'select',ax:p.x,ay:p.y};
+      selection={x:p.x,y:p.y,w:0,h:0};
+    }
     overlay.setPointerCapture(e.pointerId);
   } else if (mode === 'persp' && perspQuad) {
     // 命中判定在显示像素空间做，与图分辨率无关；触摸时放大到 32px，鼠标保持 20px 精度
@@ -913,11 +940,13 @@ overlay.addEventListener('pointermove', e => {
   } else if (dragInfo.kind === 'lasso' && selDraft) {
     const last = selDraft.pts[selDraft.pts.length - 1];
     if (Math.hypot(p.x - last[0], p.y - last[1]) > 1.5) { selDraft.pts.push([p.x, p.y]); drawOverlay(); }
+  } else if (dragInfo.kind === 'cropMove') {
+    const {w,h}=imgSize();
+    selection.x=Math.max(0,Math.min(w-selection.w,p.x-dragInfo.x));
+    selection.y=Math.max(0,Math.min(h-selection.h,p.y-dragInfo.y));
+    drawOverlay();
   } else if (dragInfo.kind === 'select') {
-    selection = clampSel({
-      x: Math.min(dragInfo.ax, p.x), y: Math.min(dragInfo.ay, p.y),
-      w: Math.abs(p.x - dragInfo.ax), h: Math.abs(p.y - dragInfo.ay)
-    });
+    selection=cropFromAnchor(dragInfo.ax,dragInfo.ay,p,mode==='crop'?Number($('#cropRatio').value):0);
     drawOverlay();
   } else if (dragInfo.kind === 'persp' && perspQuad) {
     perspQuad[dragInfo.idx] = clampPoint({ x: p.x, y: p.y });
@@ -1043,6 +1072,7 @@ function commitSelDraft() {
 /* ---------------- 抠图 ----------------
    输入取活动层的全分辨率已生效像素（图层模型下抠图只作用于活动层）；
    结果经 applyCanvas 回灌到活动层，作为一步可撤销操作（历史不清空）。 */
+let backgroundAfterCut=null;
 let lastCutSource = null;   // 最近一次抠图前的原图（「虚化原图」背景用）
 function cutAsync(img,rect,signal){
   if (signal?.aborted) return Promise.reject(new DOMException('已取消','AbortError'));
@@ -1076,6 +1106,7 @@ function runGrabCut(rect) {
   if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以抠图，请先切换到一个像素图层'); return; }
   if (!window.MTGrabCut || typeof window.MTGrabCut.cut !== 'function') { setStatus('抠图模块未就绪'); return; }
   if (!editor || typeof editor.renderActiveLayerCanvas !== 'function') { setStatus('编辑引擎未就绪'); return; }
+  const requestedBackground=backgroundAfterCut;
   const controller=new AbortController();
   cutRequest=controller;
   cutCancel.hidden=false;
@@ -1112,6 +1143,7 @@ function runGrabCut(rect) {
       exitSelectMode();
       afterOp('抠图完成');
       applyExportDefault();
+      if(requestedBackground)applyBackground(requestedBackground);
     } catch (error) {
       fail(error);
     }
@@ -1125,28 +1157,35 @@ $('#btnCutMode').addEventListener('click', () => {
 /* ---------------- 一键换背景 ----------------
    主体 = 活动层已生效像素（抠图结果/自带透明），边缘先柔化；背景层插到主体正下方，
    与主体替换同属一步撤销（beginOp/endOp 事务）。 */
+function activeCanvasId() { return editor.getLayers()[editor.getActiveLayerIndex()]?.id; }
 function applyBackground(bg) {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以换背景，请先切换到一个像素图层'); return; }
   const size = imgSize(); if (!size) return;
-  const subject=editor.renderActiveLayerCanvas();
+  const subject=editor.renderLayerCanvas(activeCanvasId());
   let transparent=false;
   const ctx=subject.getContext('2d');
   for(let y=0;y<size.h&&!transparent;y+=64){
     const d=ctx.getImageData(0,y,size.w,Math.min(64,size.h-y)).data;
     for(let i=3;i<d.length;i+=4)if(d[i]<255){transparent=true;break;}
   }
-  if(!transparent){setStatus('主体无透明区域，请先抠图');return;}
+  if(!transparent) {
+    if(bg.type!=='blur'){setStatus('主体无透明区域，请先抠图');return;}
+    backgroundAfterCut=bg;
+    enterSelectMode('cutout');
+    setStatus('请框选需要保留清晰的主体，确认后自动虚化背景');
+    return;
+  }
   let blurCanvas=null;
   if(bg.type==='blur'){
-    if(!lastCutSource || lastCutSource.layer!==activeCanvas()){setStatus('没有该图层的抠图原片，请重新抠图或选纯色背景');return;}
-    const src=lastCutSource.source;
+    const src=lastCutSource?.layer===activeCanvas() ? lastCutSource.source : editor.getOriginal();
+    if(!src){setStatus('找不到原图，请先打开照片');return;}
     blurCanvas = editor.applyStateToCanvas(src, { filter: 'gaussianBlur', filterParams: { radius: Math.max(10, Math.round(Math.min(size.w, size.h) * .045)) } });
   }
   const bgCanvas = window.MTNLEdit.renderBackground(bg, size.w, size.h, blurCanvas);
   const softened = $('#softBackgroundEdge').checked ? window.MTNLEdit.softenAlpha(subject) : subject;
   editor.beginOp('一键换背景');
-  editor.replaceActiveCanvas(softened);
+  editor.replaceActiveCanvas(softened, true);
   editor.insertLayerBelowActive(bgCanvas, '背景·' + bg.name);
   editor.endOp();
   afterOp('已换背景：' + bg.name);
@@ -1935,6 +1974,7 @@ let adjDragging = false;
 $('#btnSmart').addEventListener('click', () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   if (!window.MTAdjust || !editor || typeof editor.getHistogram !== 'function') { setStatus('优化模块未就绪'); return; }
+  if(editor.wasAutoOptimized()){setStatus('当前图层已智能优化，可撤销后重试');return;}
   const d = window.MTAdjust.autoOptimize(editor.getHistogram());
   const labels = {};
   for (const a of ADJUST) labels[a.key] = a.label;
@@ -1947,9 +1987,11 @@ $('#btnSmart').addEventListener('click', () => {
     parts.push(labels[k] + ' ' + (d[k] > 0 ? '+' : '') + (k === 'exposure' ? d[k].toFixed(2) : Math.round(d[k])));
   }
   if (!parts.length) { setStatus('画面已经不错，不用优化'); return; }
+  editor.beginOp('智能一键优化');
+  editor.setAutoOptimized();
   editor.setAdjust(merged);
+  editor.endOp();
   bumpChange();
-  checkpoint('智能一键优化');
   syncUIFromEngine();
   refresh();
   setStatus('智能优化完成：' + parts.join('、'));
@@ -2610,12 +2652,12 @@ $('#btnCropMode').addEventListener('click', () => enterSelectMode('crop'));
 let texts = [];
 let textSeq = 0;
 const scratchCtx = document.createElement('canvas').getContext('2d');
-function textFont(t) { return (t.bold ? '700 ' : '400 ') + t.size + 'px sans-serif'; }
+function textFont(t) { return (t.italic ? 'italic ' : '') + (t.bold ? '700 ' : '400 ') + t.size + 'px ' + (t.font || 'sans-serif'); }
 function syncTexts() {
   bumpChange();
   if (!editor || typeof editor.setTexts !== 'function') return;
   try {
-    editor.setTexts(texts.map(t => ({ text: t.text, x: t.x, y: t.y, size: t.size, color: t.color, bold: t.bold })));
+    editor.setTexts(texts.map(({id,...text}) => text));
   } catch (e) { /* 忽略 */ }
 }
 function hitText(p) {
@@ -2644,6 +2686,15 @@ function renderTextList() {
       syncTexts();renderTextList();editor.endOp();
     };
     item.appendChild(duplicate);
+    const applyStyle=document.createElement('button');
+    applyStyle.textContent='套用样式';
+    applyStyle.onclick=()=>{
+      editor.beginOp('文字样式');
+      Object.assign(t,{style:$('#textStyle').value,font:$('#textFamily').value,
+        italic:$('#textItalic').checked,bold:$('#chkTextBold').checked,color:$('#inTextColor').value});
+      syncTexts();editor.endOp();afterOp('已更新文字样式');
+    };
+    item.appendChild(applyStyle);
     const del = document.createElement('button');
     del.textContent = '删除';
     del.addEventListener('click', () => {
@@ -2661,13 +2712,14 @@ $('#btnAddText').addEventListener('click', () => {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
   const s = imgSize() || { w: 800, h: 600 };
   const size = Math.max(8, Math.min(400, parseInt($('#inTextSize').value, 10) || 48));
-  scratchCtx.font = ( $('#chkTextBold').checked ? '700 ' : '400 ') + size + 'px sans-serif';
+  const style={size,bold:$('#chkTextBold').checked,font:$('#textFamily').value,italic:$('#textItalic').checked,style:$('#textStyle').value};
+  scratchCtx.font = textFont(style);
   const w = scratchCtx.measureText(txt).width;
   editor.beginOp('新增文字');
   texts.push({
     id: ++textSeq, text: txt,
     x: Math.round((s.w - w) / 2), y: Math.round(s.h / 2 - size / 2),
-    size: size, color: $('#inTextColor').value, bold: $('#chkTextBold').checked
+    ...style, color: $('#inTextColor').value
   });
   syncTexts(); renderTextList(); editor.endOp();
   setStatus('文字已添加，在图片上拖动可改位置');
@@ -3198,7 +3250,7 @@ document.addEventListener('keydown', e => {
 /* ---------------- 容错：模块未就绪时隐藏 ---------------- */
 (function hideMissingModules() {
   if (!(window.MTSelection && typeof window.MTSelection.wand === 'function')) {
-    const tab = $('.tab[data-tab="select"]'), page = $('.page[data-page="select"]');
+    const tab = null, page = $('#localMasks');
     if (tab) tab.hidden = true;
     if (page) page.hidden = true;
     if (currentTab === 'select') switchTab('adjust');
@@ -3445,11 +3497,33 @@ for(const [id,cancel] of Object.entries({filterDlg:'fdCancel',styleDlg:'sdCancel
     if(e.ctrlKey||e.metaKey){if(['s','o'].includes(e.key.toLowerCase()))e.preventDefault();e.stopPropagation();}
   },true);
 }
-$('#proof').onclick=()=>{
-  if(!hasImg()){setStatus('请先打开图片');return;}
-  const dialog=$('#proofDlg'),c=editor.renderFullCanvas();
-  c.setAttribute('aria-label','全分辨率合成校样');
-  dialog.querySelector('div').replaceChildren(c);
-  dialog.showModal();
+
+$('#createLocalMask').onclick=()=>{
+  if(editor.createLocalMask()) {
+    setMode('browse');
+    afterOp('已建立局部调整蒙版');
+  } else setStatus('请先画出蒙版范围');
 };
-$('#proofDlg').onclose=()=>$('#proofDlg div').replaceChildren();
+const localSliders = new Map();
+for(const def of ADJUST.filter(def=>['exposure','contrast','temperature','saturation'].includes(def.key))){
+  const label=document.createElement('label');
+  label.className='field';
+  const input=document.createElement('input');
+  input.type='range';input.min=def.min;input.max=def.max;input.step=def.step;input.value=0;
+  label.append(def.label,input);
+  input.oninput=()=>{editor.setAdjust({[def.key]:Number(input.value)});bumpChange();};
+  input.onchange=()=>{checkpoint('调整局部蒙版');syncUIFromEngine();};
+  $('#maskAdjustSliders').append(label);
+  localSliders.set(def.key,input);
+}
+function syncLocalSliders(){
+  const layer=editor?.getLayers()[editor.getActiveLayerIndex()];
+  const enabled=layer?.kind==='adj' && layer.hasMask && layer.maskEnabled;
+  $('#maskAdjustSliders').hidden=!enabled;
+  if(enabled) {
+    const values=editor.getAdjust();
+    for(const [key,input] of localSliders)input.value=values[key];
+  }
+}
+editor?.on('state',syncLocalSliders);
+syncLocalSliders();

@@ -271,7 +271,13 @@ const ctx = c.getContext('2d');
 if (bg.type === 'color') { ctx.fillStyle = bg.color; ctx.fillRect(0, 0, w, h);}
 else if (bg.type === 'grad') grad(ctx, w, h, bg.stops);
 else if (bg.type === 'scene') bg.draw(ctx, w, h);
-else if (bg.type === 'blur' && blurCanvas) ctx.drawImage(blurCanvas, 0, 0, w, h);
+else if (bg.type === 'blur' && blurCanvas) {
+  const scale=Math.max(w/blurCanvas.width,h/blurCanvas.height);
+  const width=blurCanvas.width*scale, height=blurCanvas.height*scale;
+  ctx.fillStyle='#eee';
+  ctx.fillRect(0,0,w,h);
+  ctx.drawImage(blurCanvas,(w-width)/2,(h-height)/2,width,height);
+}
 else { ctx.fillStyle = '#dfe6ea'; ctx.fillRect(0, 0, w, h);}
 return c;
 }

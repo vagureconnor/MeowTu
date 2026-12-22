@@ -40,7 +40,6 @@
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/><path d="M7 15l2.5-2.5L12 15"/></svg>
         <span>对比</span>
       </button>
-      <button class="tbtn" id="proof" title="查看合成结果的原始像素，检查空间滤镜细节">原尺寸</button>
       <button id="btnCompareSlider" class="tbtn" title="对比滑杆：拖动分界线，左看原图、右看效果">
         <svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="m8 8-4 4 4 4M16 8l4 4-4 4"/></svg>
         <span>滑杆</span>
@@ -63,28 +62,6 @@
   <div id="main">
 
     <!-- 工具栏：桌面竖排 / 手机横排 -->
-    <nav id="toolrail" aria-label="工具">
-      <button class="tool active" data-tool="browse" title="浏览/平移">
-        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>
-        <span>浏览</span>
-      </button>
-      <button class="tool" data-tool="crop" title="裁剪：到几何页进入裁剪模式">
-        <svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
-        <span>裁剪</span>
-      </button>
-      <button class="tool" data-tool="text" title="文字：添加后拖动定位">
-        <svg viewBox="0 0 24 24"><path d="M4 6V4h16v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg>
-        <span>文字</span>
-      </button>
-      <button class="tool" data-tool="cutout" title="抠图：框选主体后执行">
-        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 8 20 19M8.5 16 20 5"/></svg>
-        <span>抠图</span>
-      </button>
-      <button class="tool" data-tool="perspective" title="透视矫正：拖动四个角把拍歪的画面拉直">
-        <svg viewBox="0 0 24 24"><path d="M6 4h12l2 16H4z"/><path d="M12 4v16M5 12h14"/></svg>
-        <span>透视</span>
-      </button>
-    </nav>
 
     <!-- 画布区 -->
     <section id="stage">
@@ -133,15 +110,14 @@
       <button id="panelToggle" aria-label="收起或展开面板"><span class="pt-grip"></span><span id="panelToggleText">收起面板</span></button>
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="adjust">调节</button>
+        <button class="tab" data-tab="smart">一句话修图</button>
         <button class="tab" data-tab="filters">滤镜</button>
         <button class="tab" data-tab="geometry">几何</button>
         <button class="tab" data-tab="text">文字</button>
         <button class="tab" data-tab="cutout">抠图</button>
-        <button class="tab" data-tab="layers">图层</button>
-        <button class="tab" data-tab="select">选区</button>
+        <button class="tab" data-tab="layers">图层与蒙版</button>
         <button class="tab" data-tab="brush">画笔</button>
         <button class="tab" data-tab="history">历史</button>
-        <button class="tab" data-tab="smart">智能</button>
       </div>
 
       <div class="tab-pages">
@@ -205,6 +181,7 @@
           <label class="check-row"><input id="chkAspect" type="checkbox" checked> 保持比例</label>
           <button id="btnResize" class="block-btn">应用尺寸</button>
           <div class="group-title">裁剪</div>
+          <label class="field">裁剪比例 <select id="cropRatio"><option value="0">自由</option><option value="1">1:1</option><option value="1.3333333333333333">4:3</option><option value="1.7777777777777777">16:9</option><option value="0.8">4:5</option></select></label>
           <button id="btnCropMode" class="block-btn">进入裁剪模式</button>
           <p class="hint">进入后在图片上拖出选框，点「确认」完成裁剪。</p>
           <div class="group-title">透视矫正</div>
@@ -227,6 +204,9 @@
             <input id="inTextColor" type="color" value="#ffffff">
           </label>
           <label class="check-row"><input id="chkTextBold" type="checkbox"> 粗体</label>
+          <label class="field">样式 <select id="textStyle"><option value="plain">简洁</option><option value="outline">描边</option><option value="shadow">投影</option><option value="badge">带底色</option></select></label>
+          <label class="field">字体 <select id="textFamily"><option value="sans-serif">无衬线</option><option value="serif">衬线</option><option value="monospace">等宽</option></select></label>
+          <label class="check-row"><input id="textItalic" type="checkbox"> 斜体</label>
           <button id="btnAddText" class="block-btn primary">添加文字</button>
           <p class="hint">添加后在图片上拖动文字可改位置；点文字页之外的标签会退出拖动。</p>
           <div id="textList"></div>
@@ -279,11 +259,12 @@
             <button id="btnMaskDel" class="cell-btn">删除蒙版</button>
           </div>
           <p class="hint">蒙版：白色=显示、黑色=隐藏、灰色=半透明。点列表里的蒙版缩略图可选中蒙版，「反相/停用/删除」对选中蒙版生效（未选中时对当前层生效）。</p>
-        </section>
-
-        <!-- 选区 -->
-        <section class="page" data-page="select">
-          <div class="group-title">选区工具</div>
+            <details id="localMasks" open>
+              <summary>局部蒙版</summary>
+          <p class="hint">在画布上划出范围，再创建调整蒙版。局部滑杆只影响蒙版范围，原图像素可保留。</p>
+          <div id="maskAdjustSliders"></div>
+          <button id="createLocalMask" class="block-btn primary">用当前范围创建调整蒙版</button>
+          <div class="group-title">绘制蒙版范围</div>
           <div class="btn-grid" id="selTools">
             <button class="cell-btn sel-tool active" data-seltool="rect">矩形选区</button>
             <button class="cell-btn sel-tool" data-seltool="ellipse">椭圆选区</button>
@@ -318,6 +299,7 @@
           </label>
           <p class="hint" id="selStat">无选区</p>
           <p class="hint">有选区时，调节、曲线、调整项和滤镜只作用于当前图层的选区内。选区本身不进撤销栈（和 Photoshop 一样），但受选区影响的编辑可以撤销。</p>
+            </details>
         </section>
 
         <!-- 画笔 -->
@@ -410,7 +392,6 @@
 </div>
 
 <!-- 滤镜参数对话框（滑杆由滤镜的 params 元数据自动生成） -->
-<dialog id="proofDlg"><form method="dialog">原尺寸校样　<button>关闭</button></form><div></div></dialog>
 <div id="filterDlg" hidden>
   <div class="cf-card fd-card">
     <p class="cf-title" id="filterDlgTitle">滤镜参数</p>

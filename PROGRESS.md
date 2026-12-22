@@ -130,3 +130,8 @@
 - 包基于 9125ee6（蓝版纸面风+手机顶栏更多+否定句回话），未回退现行改动；200项中已实现71、专项通过47、部分处理16、待处理65（见 200项实施记录.md）。
 - 合并：网页新增 presets/workspace/archive 与 presets.css，app/engine/brush/nl/nledit 更新；Java Cutout/Editor/Geometry/MainFrame/ProjectIO/Formats/Geometry/PpmCodec 更新；新增三套网页断言与审查文档。
 - 验证：Java 编译、Smoke105/Pixel73/Preview/SmartOptimize 全过；网页 web-review 93、web-checklist 47、presets-review 18 三尺寸全过，零页面报错；桌面/手机截图确认蓝版纸面风与手机「更多」入口。
+
+## 2026-12-22 Workspace-Fixes 补丁包合并（Chong 交来 MeowTu-Workspace-Fixes.zip）
+- 包基于 200 项版（38b7a25）、不含 12-19 手机四修复（c558c72）；合并时补回：手机隐藏快捷键按钮、9 标签首屏均分、自动保存恢复点默认开；包内 presets 重加的重复 ZIP 按钮已去掉（只留打包下载 ZIP 一个）。Java 源码与现行版一致，未动。
+- 改动（网页）：工作区重组——选区页并入「图层与蒙版」（局部蒙版折叠区+局部调整滑杆+createLocalMask）、智能页改名「一句话修图」前移、删工具栏 toolrail 与原尺寸校样 proof（重复入口）；裁剪默认全图框+比例选择+拖角/拖框移动；文字样式（简洁/描边/投影/带底色）+字体+斜体，样式随工程保存；智能优化只执行一次（autoOptimized 标记随工程/撤销）；抠图后换背景衔接、虚化背景 cover 填充；replaceActiveCanvas 可烘焙蒙版。
+- 验证：网页 web-review 101、web-checklist 47、presets-review 18 三尺寸（1300×900/390×844/720×420）全过零报错；手机 390 宽 9 标签首屏全露（右缘 388）、快捷键按钮隐藏、ZIP 按钮仅一个；Java 编译+Smoke105/Pixel/Preview/SmartOptimize 全过，JAR 671,418 字节（与现行版同大小）。

@@ -893,10 +893,6 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 #compareView{object-fit:contain}
 #batchResult{max-height:10rem;overflow:auto;overflow-wrap:anywhere}
 #batchResult a{color:#174981}
-#proofDlg{max-width:95vw;max-height:95dvh;border:0;padding:12px}
-#proofDlg div{max-height:78dvh;overflow:auto}
-#proofDlg canvas{display:block;max-width:none}
-#proofDlg::backdrop{background:#1119}
 :focus-visible{outline:2px solid #174981;outline-offset:-2px}
 #app .block-btn.primary,#app #btnExport{background:#204f95;color:white;border-color:#204f95}
 @media(max-width:760px),(max-height:540px){
@@ -939,9 +935,8 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
   #btnCompare{margin-left:0}
   #btnMore{display:inline-flex;margin-left:auto}
   /* 次要入口默认收起，点「更多」下拉露出 */
-  #app #btnSampleMenu,#app #proof,#app #btnSave,#app #btnSaveProject{display:none!important}
+  #app #btnSampleMenu,#app #btnSave,#app #btnSaveProject{display:none!important}
   #app .top-actions.more-open #btnSampleMenu,
-  #app .top-actions.more-open #proof,
   #app .top-actions.more-open #btnSave,
   #app .top-actions.more-open #btnSaveProject{
     display:inline-flex!important;position:absolute;top:calc(100% + 6px);right:0;z-index:60;
@@ -949,9 +944,8 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
     background:#fff;border:1px solid var(--line);border-radius:3px;
     box-shadow:0 10px 28px rgba(25,25,23,.16);font-size:14px}
   .top-actions.more-open #btnSampleMenu{top:calc(100% + 6px)}
-  .top-actions.more-open #proof{top:calc(100% + 60px)}
-  .top-actions.more-open #btnSave{top:calc(100% + 114px)}
-  .top-actions.more-open #btnSaveProject{top:calc(100% + 168px)}
+  .top-actions.more-open #btnSave{top:calc(100% + 60px)}
+  .top-actions.more-open #btnSaveProject{top:calc(100% + 114px)}
   #btnSampleMenu::after{content:'展示样片';margin-left:6px}
 }
 @media (max-width:760px){
@@ -964,9 +958,8 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 @media (max-width:760px){.top-actions{overflow:visible!important}}
 @media (max-width:760px){
   #app .top-actions.more-open #btnSampleMenu{top:calc(100% + 6px)}
-  #app .top-actions.more-open #proof{top:calc(100% + 60px)}
-  #app .top-actions.more-open #btnSave{top:calc(100% + 114px)}
-  #app .top-actions.more-open #btnSaveProject{top:calc(100% + 168px)}
+  #app .top-actions.more-open #btnSave{top:calc(100% + 60px)}
+  #app .top-actions.more-open #btnSaveProject{top:calc(100% + 114px)}
 }
 
 #workspaceHelp { max-width:min(520px,90vw); padding:22px; border:1px solid var(--line); background:var(--bg); color:var(--text) }
@@ -981,6 +974,8 @@ select{background:var(--field);border:1px solid var(--line);border-radius:3px;co
 
 #soloLayerPreview { position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;background:#eee }
 #soloLayerPreview[hidden] { display:none }
+#localMasks { margin-top:16px; padding-top:10px; border-top:1px solid var(--line) }
+#localMasks summary { cursor:pointer; font-weight:650; padding:8px 0 }
 
 /* 手机硬伤修复 2026-12-19 */
 @media(max-width:760px){

@@ -37,7 +37,7 @@
     control.prepend(check);
     return control;
   };
-  const attach = (page, group) => $('.page[data-page="'+page+'"]').append(group);
+  const attach = (page, group) => (page==='select' ? $('#localMasks') : $('.page[data-page="'+page+'"]')).append(group);
   const requireImage = () => {
     if (!hasImg()) throw Error('请先打开一张图片');
   };
@@ -53,7 +53,7 @@
   help.append(el('h2','工作区帮助'),
     el('p','打开 Ctrl + O，快速导出 Ctrl + S，撤销 Ctrl + Z，重做 Ctrl + Shift + Z。macOS 使用 Command。'),
     el('p','在画笔页用 [ 和 ] 改变笔刷大小。对比滑杆聚焦时可用左右方向键移动。'),
-    el('p','图层和选区工具在各自面板底部。原尺寸校样显示完整合成结果。'),closeHelp);
+    el('p','图层和选区工具在各自面板底部。'),closeHelp);
   const recoveryKey = 'current-document';
   let recoveryTimer, recoveryWriting = false;
   function recoveryDB() {

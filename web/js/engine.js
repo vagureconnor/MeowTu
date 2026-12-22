@@ -449,17 +449,25 @@
       var size = (typeof t.size === 'number' && t.size > 0 ? t.size : 48) * scale;
       var x = (t.x || 0) * scale, y = (t.y || 0) * scale;
       ctx.save();
-      ctx.font = (t.bold ? 'bold ' : '') + size + 'px ' + (t.font || 'sans-serif');
-      ctx.textBaseline = 'top'; // 近似 Java 的 y+ascent 基线定位（y 为文字顶边）
-      // Java 版默认描边：黑色 alpha=160、四方向偏移 max(1, size/18)
-      var d = Math.max(1, size / 18);
-      ctx.fillStyle = 'rgba(0,0,0,0.627)';
-      ctx.fillText(text, x - d, y);
-      ctx.fillText(text, x + d, y);
-      ctx.fillText(text, x, y - d);
-      ctx.fillText(text, x, y + d);
-      ctx.fillStyle = t.color || '#ffffff';
-      ctx.fillText(text, x, y);
+      ctx.font = (t.italic ? 'italic ' : '') + (t.bold ? 'bold ' : '') + size + 'px ' + (t.font || 'sans-serif');
+      ctx.textBaseline = 'top';
+      const style=t.style ?? 'outline';
+      if(style==='badge') {
+        ctx.fillStyle='rgba(20,30,45,.82)';
+        const pad=size*.2;
+        ctx.fillRect(x-pad,y-pad,ctx.measureText(text).width+2*pad,size*1.15+2*pad);
+      } else if(style==='outline') {
+        ctx.lineJoin='round';
+        ctx.lineWidth=Math.max(1,size*.09);
+        ctx.strokeStyle='rgba(0,0,0,.8)';
+        ctx.strokeText(text,x,y);
+      } else if(style==='shadow') {
+        ctx.shadowColor='rgba(0,0,0,.8)';
+        ctx.shadowBlur=size*.18;
+        ctx.shadowOffsetY=size*.1;
+      }
+      ctx.fillStyle=t.color || '#ffffff';
+      ctx.fillText(text,x,y);
       ctx.restore();
     }
   }
@@ -741,7 +749,7 @@
         blendMode: 'normal',
         mask: null,               // 灰度画布（文档尺寸，白=显示/黑=隐藏）；null = 无蒙版
         maskEnabled: true,
-        colorTag: "", clipped: false, maskDensity: 100, maskFeather: 0,
+        colorTag: "", clipped: false, autoOptimized:false, maskDensity: 100, maskFeather: 0,
         maskRev: 1,               // 蒙版换代计数（UI 缩略图失效判断）
         _mb: null, _mbFor: null, _mbW: 0, _mbH: 0,  // 蒙版字节缓存（按尺寸）
         params: freshParams(),
@@ -1284,7 +1292,7 @@
             id: L.id, name: L.name, kind: L.kind,
             canvas: L.canvas, // 像素变更前已复制，历史共享未改动的画布
             mask: L.mask, maskEnabled: L.maskEnabled,
-            colorTag:L.colorTag, clipped:L.clipped, maskDensity:L.maskDensity, maskFeather:L.maskFeather,
+            colorTag:L.colorTag, clipped:L.clipped, autoOptimized:L.autoOptimized, maskDensity:L.maskDensity, maskFeather:L.maskFeather,
             visible: L.visible, opacity: L.opacity, blendMode: L.blendMode,
             params: copyParams(L.params), curves: copyCurves(L.curvePts), filter: L.filter,
             filterParams: copyJSON(L.filterParams), adj: copyJSON(L.adj), style: copyJSON(L.style),
@@ -1306,6 +1314,7 @@
         L.maskEnabled = sl.maskEnabled !== false;
         L.colorTag = sl.colorTag || "";
         L.clipped = sl.clipped === true;
+        L.autoOptimized = sl.autoOptimized === true;
         L.maskDensity = Number.isFinite(sl.maskDensity) ? clamp(sl.maskDensity,0,100) : 100;
         L.maskFeather = Number.isFinite(sl.maskFeather) ? clamp(sl.maskFeather,0,32) : 0;
         L.visible = sl.visible; L.opacity = sl.opacity; L.blendMode = sl.blendMode;
@@ -1678,6 +1687,8 @@
       },
 
       /** 重置活动层全部预览调节：参数归零 + 曲线恢复恒等（滤镜保留，与旧版一致）。 */
+      wasAutoOptimized: function () {return curLayer()?.autoOptimized===true;},
+      setAutoOptimized: function () {if(curLayer())curLayer().autoOptimized=true;},
       resetAdjust: function () {
         // 「重置全部」：调节+曲线+高级调整+滤镜+LUT 一并清掉，不留残余效果
         params = freshParams();
@@ -2017,6 +2028,19 @@
 
       /** 新建调整图层（插入到活动层上方并成为活动层）：无像素画布，携带自己的
        *  params/曲线/adj 状态，合成时作用于其下已合成结果。一步可撤销。 */
+      createLocalMask: function () {
+        if(!layers.length || !selCount)return false;
+        const mask=selCanvas();
+        beginDiscrete('局部调整蒙版');
+        const layer=makeLayer(null,'局部蒙版','adj');
+        setLayerMask(layer,mask);
+        layers.splice(++activeIdx,0,layer);
+        maskTargetId=null;
+        selMask=null;selCount=0;selRev++;
+        pullActive();
+        endDiscrete();
+        return true;
+      },
       addAdjustmentLayer: function (name) {
         if (!layers.length) return false;
         beginDiscrete('调整图层');
@@ -2523,10 +2547,16 @@
 
       /** 把画布装为活动层像素并清该层编辑状态（结果已包含它们）；不入撤销栈，
        *  须在 beginOp/endOp 之间调用。 */
-      replaceActiveCanvas: function (canvas) {
+      replaceActiveCanvas: function (canvas, bakedMask=false) {
         if (!layers.length || !canvas || curLayer().kind === 'adj') return false;
         var L = curLayer();
         setLayerCanvas(L, fitToDoc(canvas));
+        if(bakedMask) {
+          setLayerMask(L,null);
+          L.style=null;
+          L.opacity=1;
+          L.clipped=false;
+        }
         resetLayerEdits(L);
         pullActive();
         render();
@@ -2581,7 +2611,7 @@
               id: sl.id, name: sl.name, kind: sl.kind,
               visible: sl.visible, opacity: sl.opacity, blendMode: sl.blendMode,
               maskEnabled: sl.maskEnabled,
-              colorTag:sl.colorTag, clipped:sl.clipped, maskDensity:sl.maskDensity, maskFeather:sl.maskFeather,
+              colorTag:sl.colorTag, clipped:sl.clipped, autoOptimized:sl.autoOptimized, maskDensity:sl.maskDensity, maskFeather:sl.maskFeather,
               params: sl.params, curves: sl.curves, filter: sl.filter,
               filterParams: sl.filterParams, adj: sl.adj, style: sl.style, lut: sl.lut,
               image: sl.canvas ? defer===true ? sl.canvas : sl.canvas.toDataURL('image/png') : null,
@@ -2681,7 +2711,7 @@
               return {
                 id: p.id, name: p.name, kind: p.kind,
                 colorTag: /^#[a-f0-9]{6}$/i.test(p.colorTag) ? p.colorTag : "",
-                clipped:p.clipped, maskDensity:p.maskDensity, maskFeather:p.maskFeather,
+                clipped:p.clipped, autoOptimized:p.autoOptimized, maskDensity:p.maskDensity, maskFeather:p.maskFeather,
                 canvas: cs[i * 2], mask: cs[i * 2 + 1], maskEnabled: p.maskEnabled,
                 visible: p.visible !== false,
                 opacity: typeof p.opacity === 'number' ? p.opacity : 1,
