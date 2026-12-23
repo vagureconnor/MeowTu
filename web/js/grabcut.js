@@ -447,7 +447,7 @@
   // =====================================================================
   // GrabCut 主流程 —— 移植自 GrabCut.alpha()
   // cr/cg/cb: Float64Array 颜色平面（0..255）；rect: {x,y,w,h} 计算图坐标；
-  // 返回 Float64Array alpha（0..255）。本契约无画笔，硬约束只有矩形外 BGD。
+  // 返回 Float64Array alpha（0..255）。选区外像素作为确定背景。
   // =====================================================================
   function clampRect(rect, w, h) {
     if (!rect) return { x: 0, y: 0, w: w, h: h };
@@ -477,17 +477,17 @@
     return 1.0 / (2.0 * (sum / cnt));
   }
 
-  function grabCutAlpha(cr, cg, cb, w, h, rect, iterations) {
+  function grabCutAlpha(cr, cg, cb, w, h, rect, iterations, region) {
     var n = w * h;
     if (n === 0) return new Float64Array(0);
 
-    // 初始掩码：矩形外确定背景，矩形内可能前景
+    // 不规则选区直接参与前景和背景采样，保留内部镂空。
     var mask = new Uint8Array(n);
     var rc = clampRect(rect, w, h);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var inside = x >= rc.x && x < rc.x + rc.w && y >= rc.y && y < rc.y + rc.h;
-        mask[y * w + x] = inside ? PR_FGD : BGD;
+        mask[y * w + x] = inside && (!region || region[y*w+x]) ? PR_FGD : BGD;
       }
     }
 
@@ -498,6 +498,8 @@
     var comp = new Int32Array(n);
     var bgCnt = 0, fgCnt = 0, i;
     for (i = 0; i < n; i++) { if (isFg(mask[i])) fgCnt++; else bgCnt++; }
+    if (region && !fgCnt) throw Error('选区太小，请多圈一些主体');
+    if (region && !bgCnt) throw Error('请在选区外留一些背景，方便识别主体');
     var bgMembers = new Int32Array(bgCnt), fgMembers = new Int32Array(fgCnt);
     var bi = 0, fi = 0;
     for (i = 0; i < n; i++) {
@@ -570,7 +572,8 @@
   // 降采样 / 放大（对应 CutoutPanel 的 Img.downscale / Img.resize 步骤）
   // 降采样用盒式面积平均；alpha 放大回原尺寸用双线性插值。
   // =====================================================================
-  function downscaleBox(data, W, H, sw, sh) {
+  function downscaleBox(data, W, H, sw, sh, coverage) {
+    const region = coverage ? new Uint8Array(sw*sh) : null;
     var cr = new Float64Array(sw * sh);
     var cg = new Float64Array(sw * sh);
     var cb = new Float64Array(sw * sh);
@@ -579,19 +582,22 @@
       for (var x = 0; x < sw; x++) {
         var x0 = Math.floor(x * W / sw), x1 = Math.max(x0 + 1, Math.floor((x + 1) * W / sw));
         var sr = 0, sg = 0, sb = 0, cnt = 0;
+        let total = 0;
         for (var yy = y0; yy < y1; yy++) {
           var rowBase = yy * W;
           for (var xx = x0; xx < x1; xx++) {
             var o = (rowBase + xx) * 4;
+            if (coverage && data[o+3]) total += coverage[rowBase+xx];
             sr += data[o]; sg += data[o + 1]; sb += data[o + 2];
             cnt++;
           }
         }
         var idx = y * sw + x;
+        if (region) region[idx] = total >= cnt*64 ? 1 : 0;
         cr[idx] = sr / cnt; cg[idx] = sg / cnt; cb[idx] = sb / cnt;
       }
     }
-    return { cr: cr, cg: cg, cb: cb };
+    return { cr: cr, cg: cg, cb: cb, region };
   }
 
   function upscaleBilinear(alpha, sw, sh, W, H) {
@@ -630,14 +636,15 @@
   // =====================================================================
   // 对外入口：MTGrabCut.cut(imageData, rect)
   // =====================================================================
-  function cut(imageData, rect) {
+  function segment(imageData, rect, coverage) {
     var W = imageData.width, H = imageData.height;
     var data = imageData.data;
     var scale = Math.min(1, MAX_SIDE / Math.max(W, H));
     var sw = Math.max(1, Math.round(W * scale));
     var sh = Math.max(1, Math.round(H * scale));
 
-    var small = downscaleBox(data, W, H, sw, sh);
+    if (coverage && coverage.length !== W*H) throw Error('选区尺寸和图片不一致');
+    var small = downscaleBox(data, W, H, sw, sh, coverage);
 
     // rect 映射到计算图坐标（对应 CutoutPanel 的缩放方式，w/h 至少 2）
     var fx = sw / W, fy = sh / H;
@@ -648,7 +655,7 @@
       h: Math.max(2, Math.floor(rect.h * fy))
     } : null;
 
-    var alphaSmall = grabCutAlpha(small.cr, small.cg, small.cb, sw, sh, sr, ITERATIONS);
+    var alphaSmall = grabCutAlpha(small.cr, small.cg, small.cb, sw, sh, sr, ITERATIONS, small.region);
     var alphaFull = (sw === W && sh === H)
       ? alphaSmall
       : upscaleBilinear(alphaSmall, sw, sh, W, H);
@@ -660,6 +667,21 @@
       alphaFull[ai] = (av < 0 ? 0 : (av > 1 ? 1 : av)) * 255;
     }
 
+    return alphaFull;
+  }
+
+  function refine(imageData, coverage) {
+    const alpha = segment(imageData, null, coverage);
+    const result = new Uint8Array(coverage.length);
+    for (let i=0; i<result.length; i++) {
+      if (imageData.data[4*i+3]) result[i] = Math.min(coverage[i], Math.round(alpha[i]));
+    }
+    return result;
+  }
+
+  function cut(imageData, rect) {
+    const {width:W, height:H, data} = imageData;
+    const alphaFull = segment(imageData, rect, null);
     var outData = new Uint8ClampedArray(data.length);
     for (var i = 0, p = 0; i < W * H; i++, p += 4) {
       outData[p] = data[p];
@@ -671,7 +693,7 @@
     return makeImageData(W, H, outData);
   }
 
-  var api = { cut: cut };
+  var api = { cut, refine };
   var root = (typeof window !== 'undefined') ? window : globalThis;
   root.MTGrabCut = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

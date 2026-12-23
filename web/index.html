@@ -6,7 +6,7 @@
 <title>喵图 MeowTu</title>
 <link rel="icon" href="assets/logo.png">
 <link rel="apple-touch-icon" href="assets/logo.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=mask4">
 <link rel="stylesheet" href="presets.css">
 </head>
 <body>
@@ -222,10 +222,29 @@
 
         <!-- 抠图 -->
         <section class="page" data-page="cutout">
-          <p class="desc">框住要保留的主体，工具会把框外的背景去掉，生成透明底图片。框要把主体完整包住、尽量贴边，结果更准。</p>
+          <div class="group-title">选择保留区域</div>
+          <div id="cutTools" class="mask-tool-grid">
+            <button class="cell-btn" data-cut="lasso">自由套索</button>
+            <button class="cell-btn" data-cut="ellipse">圆形 / 椭圆</button>
+            <button class="cell-btn" data-cut="brush">画笔涂选</button>
+            <button class="cell-btn" data-cut="wand">魔棒选色</button>
+            <button class="cell-btn" data-cut="rect">矩形选取</button>
+            <button class="cell-btn" id="btnCutMode" data-cut="smart">智能框选</button>
+          </div>
+          <p class="hint" id="cutHint" aria-live="polite">先粗选主体，再点「智能抠图」识别边缘，或直接确认保留所选范围。</p>
+          <div id="cutOptions" hidden>
+            <button class="block-btn primary" id="cutRefine" disabled>智能抠图</button>
+            <p class="hint" id="cutFeedback" role="status"></p>
+            <label>选区操作<select id="cutOp"><option value="replace">重新选取</option><option value="add">补选</option><option value="subtract">减去</option><option value="intersect">相交</option></select></label>
+            <label hidden>笔径<input id="cutSize" type="range" min="2" max="400" value="60"><output>60</output></label>
+            <label hidden>容差<input id="cutTolerance" type="range" min="0" max="160" value="30"><output>30</output></label>
+            <label>羽化<input id="cutFeather" type="range" min="0" max="16" value="0"><output>0</output></label>
+            <div class="mask-area-actions">
+              <button class="cell-btn" id="cutUndo">撤回一笔</button>
+              <button class="cell-btn" id="cutInvert">反选</button>
+            </div>
+          </div>
           <label class="check-row"><input id="softBackgroundEdge" type="checkbox">换背景时柔化边缘</label>
-          <button id="btnCutMode" class="block-btn primary">框选抠图</button>
-          <p class="hint">进入后在图片上拖出选框，点「确认」开始抠图（大图会慢一点）。</p>
           <div class="group-title">一键换背景</div>
           <p class="desc">抠好图（或活动图层本身已有透明区域）后，点一个背景：主体会被合成到背景层之上，一步可撤销。</p>
           <div id="bgGrid" class="btn-grid"></div>
@@ -459,7 +478,7 @@
 <script src="js/filters.js"></script>
 <script src="js/lut.js"></script>
 <script src="js/adjust.js"></script>
-<script src="js/grabcut.js"></script>
+<script src="js/grabcut.js?v=selection2"></script>
 <script src="js/selection.js"></script>
 <script src="js/brush.js"></script>
 <script src="js/styles.js"></script>
@@ -469,12 +488,13 @@
 <script src="js/nledit.js"></script>
 <script src="js/samples.js"></script>
 <script src="js/engine.js"></script>
-<script src="js/app.js"></script>
+<script src="js/app.js?v=selection2"></script>
 <script src="js/archive.js"></script>
 <script src="js/nl-presets.js"></script>
 <script src="js/mask-shapes.js"></script>
 <script src="js/workspace.js"></script>
 <script src="js/presets.js"></script>
-<script src="js/mask-editor.js"></script>
+<script src="js/mask-editor.js?v=mask4"></script>
+<script src="js/cut-tools.js?v=selection2"></script>
 </body>
 </html>

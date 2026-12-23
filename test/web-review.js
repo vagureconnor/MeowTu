@@ -204,6 +204,9 @@
  overlay.setPointerCapture=capture;
  const savedMask=editor.getLayers().at(-1);
  assert(savedMask.scope==='local'&&$('.mask-item-name[aria-pressed=true]'),'drawing selects a named mask');
+ const maskPage=index=>document.querySelector('[data-mask-page="'+index+'"]').click();
+ maskPage(1);
+ assert(mode==='browse' && rectTool.offsetParent===null && !$('.mask-overlay-toggle input').checked,'tone pane stops drawing');
  const brightness=$('#maskWorkspace input[aria-label="亮度"]');
  brightness.value=-40;
  brightness.dispatchEvent(new Event('input'));
@@ -212,11 +215,15 @@
  const inside=localContext.getImageData(32,24,1,1).data[0], outside=localContext.getImageData(90,24,1,1).data[0];
  assert(inside<outside,'local slider only changes masked region');
  assert(!$('.mask-overlay-toggle input').checked,'preview actual colors while adjusting');
- const moveTool=$('.mask-area-actions button');
+ maskPage(0);
+ assert($('.mask-overlay-toggle input').checked && $('[data-op=add]').getAttribute('aria-pressed')==='true','return to drawing preserves selection');
+ const moveTool=$('#maskWorkspace .mask-area-actions button');
  moveTool.click();
  assert(moveTool.getAttribute('aria-pressed')==='true' && $('.mask-overlay-toggle input').checked,'show coverage when moving');
  moveTool.click();
  assert(mode==='browse','finish move');
+ maskPage(2);
+ assert(brightness.offsetParent===null,'fill pane hides tone controls');
  const fill=[...document.querySelectorAll('#maskWorkspace button')].find(button=>button.textContent==='应用填充');
  const fillOpacity=$('#maskWorkspace input[aria-label="填充不透明度"]');
  const fillColor=$('#maskWorkspace input[aria-label="填充颜色"]');
@@ -295,6 +302,134 @@
  } finally {overlay.setPointerCapture=capture;}
  const sampleBlob=await editor.exportBlob({format:'jpeg',quality:.8});
  assert(sampleBlob.type==='image/jpeg' && sampleBlob.size>1000,'sample JPEG encoding');
+ switchTab('cutout');
+ ctx.fillStyle='#181818';ctx.fillRect(0,0,128,96);
+ ctx.fillStyle='#fff';ctx.fillRect(40,20,50,60);
+ editor.loadCanvas(c);
+ const cutBox=editorCanvas.getBoundingClientRect();
+ const cutTool=name=>document.querySelector('[data-cut="'+name+'"]').click();
+ const cutGesture=points=>{
+   const send=(type,[x,y])=>overlay.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:9,button:0,
+     clientX:cutBox.left+x*cutBox.width/128,clientY:cutBox.top+y*cutBox.height/96}));
+   send('pointerdown',points[0]);
+   for(const point of points.slice(1))send('pointermove',point);
+   send('pointerup',points.at(-1));
+ };
+ const alphaAt=(x,y)=>activeCanvas().getContext('2d').getImageData(x,y,1,1).data[3];
+ async function acceptCut(){
+   assert(!$('#selOk').disabled,'valid selection enables confirmation');
+   $('#selOk').click();
+   for(let i=0;i<100 && cutRequest;i++)await new Promise(resolve=>setTimeout(resolve,15));
+   assert(mode==='browse' && !cutRequest,'cut applied and controls closed');
+ }
+ overlay.setPointerCapture=()=>{};
+ try {
+   cutTool('lasso');
+   cutGesture([[10,10],[110,10],[60,85]]);
+   cutTool('brush');
+   $('#cutSize').value=12;
+   $('#cutOp').value='subtract';
+   cutGesture([[60,40]]);
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true}));
+   cutGesture([[60,28]]);
+   await acceptCut();
+   assert(alphaAt(60,40)===255 && alphaAt(60,28)===0 && alphaAt(15,70)===0,'lasso contour and brush hole');
+   editor.undo();
+   assert(alphaAt(15,70)===255,'undo restores cutout');
+   cutTool('ellipse');
+   cutGesture([[15,10],[105,80]]);
+   await acceptCut();
+   assert(alphaAt(60,40)===255 && alphaAt(18,12)===0,'ellipse drops bounding corners');
+   editor.undo();
+   cutTool('wand');
+   cutGesture([[60,40]]);
+   $('#cutInvert').click();
+   await acceptCut();
+   assert(alphaAt(60,40)===0 && alphaAt(10,40)===255,'inverted contiguous wand');
+   editor.undo();
+   cutTool('rect');
+   cutGesture([[10,10],[40,40]]);
+   cutTool('ellipse');
+   cutGesture([[75,35],[105,65]]);
+   await acceptCut();
+   assert(alphaAt(22,22)===255 && alphaAt(90,50)===255 && alphaAt(60,50)===0,'disjoint additions');
+   editor.undo();
+   const refine=$('#cutRefine');
+   const waitForCut=async()=>{
+     for(let i=0;i<300 && cutRequest;i++)await new Promise(resolve=>setTimeout(resolve,15));
+     assert(!cutRequest && $('#busy').hidden,'refinement finished');
+   };
+   for(const [name,points] of [
+     ['lasso',[[25,10],[105,10],[105,87],[25,87]]],
+     ['ellipse',[[10,4],[120,94]]],
+     ['brush',[[65,36],[65,61]]],
+     ['wand',[[60,40]]],
+     ['rect',[[25,10],[105,87]]]
+   ]){
+     cutTool(name);
+     assert(refine.disabled,'requires a rough selection');
+     $('#cutSize').value=88;
+     cutGesture(points);
+     assert(!refine.disabled,'can refine '+name);
+     refine.click();
+     await waitForCut();
+     assert(mode==='cutout' && alphaAt(33,40)===255 && refine.disabled,'preview without committing '+name+' '+$('#cutFeedback').textContent);
+     await acceptCut();
+     assert(alphaAt(60,40)>240 && alphaAt(33,40)<10,'refined foreground '+name);
+     editor.undo();
+   }
+   cutTool('rect');
+   cutGesture([[25,10],[105,87]]);
+   refine.click();
+   $('#cancelCutTask').click();
+   await waitForCut();
+   assert(!refine.disabled && !$('#selOk').disabled,'cancel keeps draft');
+   refine.click();
+   await waitForCut();
+   $('#cutUndo').click();
+   await acceptCut();
+   assert(alphaAt(33,40)===255,'restore coarse selection');
+   editor.undo();
+   cutTool('rect');
+   cutGesture([[25,10],[105,87]]);
+   $('#cutOp').value='subtract';
+   cutGesture([[56,35],[64,45]]);
+   refine.click();
+   await waitForCut();
+   cutTool('brush');
+   $('#cutSize').value=8;
+   cutGesture([[31,40]]);
+   await acceptCut();
+   assert(alphaAt(60,40)===0 && alphaAt(31,40)===255 && alphaAt(33,65)===0,'keep holes and touch up after refinement');
+   editor.undo();
+   cutTool('smart');
+   assert(!MTCutTools.manual() && mode==='cutout','smart rectangle still available');
+   $('#selCancel').click();
+   const nativeCut=cutAsync;
+   try {
+     cutTool('rect');
+     cutGesture([[25,10],[105,87]]);
+     cutAsync=async image=>structuredClone(image,{transfer:[image.data.buffer]});
+     refine.click();
+     await waitForCut();
+     assert(refine.disabled && $('#cutFeedback').textContent.includes('已识别主体'),'legacy RGBA worker recovers automatically');
+     await acceptCut();
+     assert(alphaAt(60,40)>240 && alphaAt(33,40)<10,'fallback respects rough selection');
+   } finally {cutAsync=nativeCut;}
+   await loadSampleArt('cat',true);
+   cutTool('brush');
+   $('#cutSize').value=400;
+   const photo=editorCanvas.getBoundingClientRect();
+   for(const [type,x,y] of [['pointerdown',.48,.4],['pointermove',.54,.68],['pointermove',.5,.86],['pointerup',.70,.95]]){
+     overlay.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:11,button:0,
+       clientX:photo.left+x*photo.width,clientY:photo.top+y*photo.height}));
+   }
+   refine.click();
+   for(let i=0;i<600 && cutRequest;i++)await new Promise(resolve=>setTimeout(resolve,20));
+   assert(!cutRequest && refine.disabled && $('#cutFeedback').textContent.includes('已识别主体'),'400px cat brush '+$('#cutFeedback').textContent);
+   await acceptCut();
+   assert(alphaAt(600,600)>200 && alphaAt(50,50)===0,'cat center retained and background removed');
+ } finally {overlay.setPointerCapture=capture;}
  report('PASS '+checks.length+' '+innerWidth+'x'+innerHeight);
  }catch(e){report('FAIL '+e.stack+' after '+checks.length)}
 })();

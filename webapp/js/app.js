@@ -409,6 +409,7 @@ function enterPerspectiveMode() {
   setStatus('透视矫正：拖动四个角点，点确认拉直');
 }
 function exitSelectMode() {
+  if (mode === 'cutout') window.MTCutTools?.reset();
   if (mode === 'mask') window.MTMaskEditor?.stop();
   backgroundAfterCut=null;
   if (mode === 'transform') { exitTransform(false); return; }
@@ -423,6 +424,10 @@ $('#selCancel').addEventListener('click', () => {
   exitSelectMode(); setStatus('已取消');
 });
 $('#selOk').addEventListener('click', () => {
+  if (mode === 'cutout' && window.MTCutTools?.manual()) {
+    window.MTCutTools.confirm();
+    return;
+  }
   if (mode === 'transform') { exitTransform(true); return; }
   if (mode === 'persp') {
     if (!perspQuad) return;
@@ -770,6 +775,10 @@ function drawOverlay() {
   const ox = (cr.left - wr.left) / view.s * dpr, oy = (cr.top - wr.top) / view.s * dpr;
   const sx = cr.width / view.s / sz.w * dpr, sy = cr.height / view.s / sz.h * dpr;
   window.MTMaskEditor?.draw(ctx,ox,oy,sx,sy,dpr);
+  if (mode === 'cutout' && window.MTCutTools?.manual()) {
+    window.MTCutTools.draw(ctx,ox,oy,sx,sy,dpr);
+    return;
+  }
   drawSelAnts(ctx, ox, oy, sx, sy, sz);
   drawSelDraft(ctx, ox, oy, sx, sy, dpr);
   drawBrushOverlay(ctx, ox, oy, sx, sy, dpr);
@@ -1086,11 +1095,13 @@ function commitSelDraft() {
    结果经 applyCanvas 回灌到活动层，作为一步可撤销操作（历史不清空）。 */
 let backgroundAfterCut=null;
 let lastCutSource = null;   // 最近一次抠图前的原图（「虚化原图」背景用）
-function cutAsync(img,rect,signal){
+function cutAsync(img,rect,signal,coverage=null){
   if (signal?.aborted) return Promise.reject(new DOMException('已取消','AbortError'));
-  if(!window.Worker || location.protocol==='file:') return Promise.resolve(window.MTGrabCut.cut(img,rect));
+  if(!window.Worker || location.protocol==='file:') {
+    return Promise.resolve(coverage ? MTGrabCut.refine(img,coverage) : MTGrabCut.cut(img,rect));
+  }
   return new Promise((resolve,reject)=>{
-    const worker=new Worker('js/cut-worker.js');
+    const worker=new Worker('js/cut-worker.js?v=selection2');
     function cleanup(){
       worker.terminate();
       signal?.removeEventListener('abort',abort);
@@ -1100,7 +1111,7 @@ function cutAsync(img,rect,signal){
     worker.onerror=()=>{cleanup();reject(Error('后台抠图失败'));};
     worker.onmessageerror=()=>{cleanup();reject(Error('无法读取抠图结果'));};
     worker.onmessage=e=>{cleanup();e.data.error?reject(Error(e.data.error)):resolve(e.data);};
-    try {worker.postMessage({img,rect},[img.data.buffer]);}
+    try {worker.postMessage({img,rect,coverage},[img.data.buffer]);}
     catch(error){cleanup();reject(error);}
   });
 }
@@ -1111,7 +1122,7 @@ function activeCanvas(){
 let cutRequest;
 const cutCancel=$('#cancelCutTask');
 cutCancel.onclick=()=>cutRequest?.abort();
-function runGrabCut(rect) {
+function runGrabCut(rect, coverage = null) {
   if(cutRequest) {setStatus('请先完成或取消当前抠图');return;}
   const originalLayer=activeCanvas(), version=docVersion, edits=changeCounter;
   const stale=()=>version!==docVersion || edits!==changeCounter || originalLayer!==activeCanvas();
@@ -1143,7 +1154,17 @@ function runGrabCut(rect) {
       if(stale())return fail("图层已改变，请重试");
       const fctx = full.getContext('2d');
       const imgData = fctx.getImageData(0, 0, full.width, full.height);
-      const result=await cutAsync(imgData,rect,controller.signal);
+      let result=imgData;
+      if (coverage) {
+        if (coverage.length !== full.width * full.height) return fail('图片尺寸已改变，请重新选取');
+        let visible=false;
+        for (let i=0; i<coverage.length; i++) {
+          const alpha=i*4+3;
+          result.data[alpha]=Math.round(result.data[alpha]*coverage[i]/255);
+          if (result.data[alpha]) visible=true;
+        }
+        if (!visible) return fail('选区内没有可见像素，请重新选取');
+      } else result=await cutAsync(imgData,rect,controller.signal);
       if(stale())return fail('图层已改变，已忽略旧结果');
       if(!result?.width)return fail('结果格式无法识别');
       const canvas=document.createElement('canvas');
@@ -1161,10 +1182,6 @@ function runGrabCut(rect) {
     }
   }, 60);
 }
-$('#btnCutMode').addEventListener('click', () => {
-  if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以抠图，请先切换到一个像素图层'); return; }
-  enterSelectMode('cutout');
-});
 
 /* ---------------- 一键换背景 ----------------
    主体 = 活动层已生效像素（抠图结果/自带透明），边缘先柔化；背景层插到主体正下方，
@@ -1172,6 +1189,11 @@ $('#btnCutMode').addEventListener('click', () => {
 function activeCanvasId() { return editor.getLayers()[editor.getActiveLayerIndex()]?.id; }
 function applyBackground(bg) {
   if (!hasImg()) { setStatus('先打开一张图片'); return; }
+  if (mode === 'cutout') {
+    backgroundAfterCut=bg;
+    setStatus('已选「'+bg.name+'」，确认抠图后自动换背景');
+    return;
+  }
   if (activeIsAdj()) { setStatus('当前是调整图层，没有像素可以换背景，请先切换到一个像素图层'); return; }
   const size = imgSize(); if (!size) return;
   const subject=editor.renderLayerCanvas(activeCanvasId());
@@ -1184,7 +1206,7 @@ function applyBackground(bg) {
   if(!transparent) {
     if(bg.type!=='blur'){setStatus('主体无透明区域，请先抠图');return;}
     backgroundAfterCut=bg;
-    enterSelectMode('cutout');
+    window.MTCutTools.start('smart');
     setStatus('请框选需要保留清晰的主体，确认后自动虚化背景');
     return;
   }
@@ -3068,6 +3090,11 @@ document.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   if (!mod) return;
   const k = e.key.toLowerCase();
+  if (mode === 'cutout' && window.MTCutTools?.manual() && k === 'z' && !e.shiftKey) {
+    e.preventDefault();
+    $('#cutUndo').click();
+    return;
+  }
   if (k === 'z' && !e.shiftKey) { e.preventDefault(); $('#btnUndo').click(); }
   else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); $('#btnRedo').click(); }
   else if (k === 'a' && hasImg() && editor && editor.selAll) { e.preventDefault(); editor.selAll(); setStatus('已全选'); }
