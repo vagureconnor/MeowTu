@@ -260,37 +260,55 @@
     for (i = 250; i < 256; i++) highClip += L[i];
     shadowClip /= total; highClip /= total;
 
-    // 曝光：均值与中位数加权（中位抗大面积天空/黑背景干扰），拉向 0.46
+    // 曝光：均值与中位数加权（中位抗大面积天空/黑背景干扰），拉向 0.46。
+    // 封顶分方向：压曝光收紧（过曝图已裁切的高光拉不回来，压太狠中调发灰）；
+    // 极暗图放宽（1.4 封顶提不到位），level≥0.18 时与原公式一致
     var level = 0.55 * mean + 0.45 * p50;
-    out.exposure = soft(dead(Math.log2(0.46 / Math.max(0.02, level)), 0.05) * 0.95, 1.25);
-    // 对比度：p5-p95 跨度拉向 0.80；跨度过大（生硬）略降
-    var conRaw = span <= 0.92 ? (0.80 - span) * 70 : (0.92 - span) * 40;
+    var expRaw = dead(Math.log2(0.46 / Math.max(0.02, level)), 0.05) * 1.12;
+    var expLim = expRaw < 0 ? 0.85 : 1.4 + 2.6 * clamp01((0.18 - level) / 0.12);
+    out.exposure = soft(expRaw, expLim);
+    // 对比度：p5-p95 跨度拉向 0.80；跨度过大（生硬）略降。
+    // 曝光不用大改的图少加对比（正常图别被 S 曲线压暗），大提亮才补足影调
+    var conScale = 0.45 + 0.55 * Math.min(1, Math.abs(out.exposure) / 0.7);
+    var conRaw = (span <= 0.92 ? (0.80 - span) * 58 : (0.92 - span) * 40) * conScale;
     out.contrast = soft(dead(conRaw, 2), 38);
-    // 饱和度：用实测平均饱和度（不是拿跨度猜），目标约 0.34；
-    // 不足时以自然饱和度为主（护肤色）、饱和度为辅，过艳只降饱和度
-    var meanSat = hist.satCount ? hist.satSum / hist.satCount : Math.min(0.34, span * 0.45); // 无联合统计时按跨度粗估
-    var satDiff = 0.34 - meanSat;
+    // 饱和度：先预估影调拉开后的饱和度——对比 S 曲线和大提亮本身就会
+    // 把颜色推艳（实测示例图 0.19→0.27），再决定加还是减，目标约 0.24；
+    // 不足时以自然饱和度为主（护肤色），过艳饱和度/自然饱和度一起收
+    var meanSat = hist.satCount ? hist.satSum / hist.satCount : Math.min(0.25, span * 0.45); // 无联合统计时按跨度粗估
+    var satBoost = 1 + 1.6 * Math.max(0, out.contrast) / 100 * Math.min(1, Math.max(0, out.exposure) / 0.5)
+      + 0.25 * Math.max(0, out.exposure) / (1 + Math.max(0, out.exposure));
+    var satDiff = 0.24 - meanSat * satBoost;
     if (satDiff > 0) {
-      out.vibrance = soft(dead(satDiff * 95, 2), 30);
-      out.saturation = soft(dead(satDiff * 48, 1.5), 18);
+      out.vibrance = soft(dead(satDiff * 80, 2), 30);
+      out.saturation = soft(dead(satDiff * 40, 1.5), 18);
     } else {
-      out.saturation = soft(dead(satDiff * 55, 2), 20);
+      out.saturation = soft(satDiff * 110, 20);
+      out.vibrance = soft(satDiff * 75, 16);
     }
-    // 阴影：暗部压死（p5 太低/溢出多）才提，图越亮提得越少
-    var shRaw = Math.max(0, 0.22 - p10) * 115 + shadowClip * 55;
+    // 阴影：只救真压死的暗部（p5 太低/溢出多）；黑场健康的图不提，
+    // 提了只会把黑洗成灰（手动修图锚定黑场）。图越亮提得越少
+    var shRaw = Math.max(0, 0.155 - p5) * 200 + shadowClip * 55;
     if (mean > 0.5) shRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
     out.shadows = soft(dead(shRaw, 1.5), 36);
-    // 高光：亮部溢出/整体过亮就压；亮部够不着才提
+    // 高光：亮部溢出/整体过亮就压（封顶 22，再狠白变灰）；还没溢出但
+    // 曝光提完 p95 预计冲过 0.85 的（逆光图）也提前压；亮部够不着才提
+    var proj95 = p95 * Math.pow(2, out.exposure);
     if (highClip > 0.008 || mean > 0.6) {
-      out.highlights = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 36);
+      out.highlights = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 22);
+    } else if (proj95 > 0.85) {
+      out.highlights = -soft(dead((proj95 - 0.85) * 110, 1.5), 22);
     } else {
-      out.highlights = soft(dead(Math.max(0, 0.82 - p95) * 58, 1.5), 24);
+      out.highlights = soft(dead(Math.max(0, 0.82 - p95) * 68, 1.5), 30);
     }
-    // 白场/黑场：白不够白提 whites，黑不够黑（发灰）压 blacks
-    out.whites = soft(dead(Math.max(0, 0.90 - p99) * 62, 1.5), 22);
-    out.blacks = soft(dead(Math.max(0, p1 - 0.05) * 150, 1.5), 26);
+    // 白场/黑场：白不够白提 whites，黑不够黑（发灰）压 blacks；
+    // 过曝图 p1 高是整体被抬的假象，图越亮 blacks 压得越少（与 shadows 对称）
+    out.whites = soft(dead(Math.max(0, 0.90 - p99) * 58, 1.5), 26);
+    var blRaw = Math.max(0, p1 - 0.05) * 90;
+    if (mean > 0.5) blRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
+    out.blacks = soft(dead(blRaw, 1.5), 26);
     // 清晰度：只在发灰发雾（跨度小）时少量补
-    out.clarity = soft(dead(Math.max(0, 0.55 - span) * 34, 1.5), 15);
+    out.clarity = soft(dead(Math.max(0, 0.55 - span) * 9, 1.5), 9);
     // 偏色：用判偏色样本的加权均值（低饱和权重高，天空蓝/草地绿已降权）；
     // 无联合统计时退回全图均值打五折。偏暖（R>B）降色温，偏绿升色调
     var cr, cg, cb, damp = 1;
@@ -302,7 +320,11 @@
       if (tr && tg && tb) { cr = mr / tr; cg = mg / tg; cb = mb / tb; damp = 0.5; }
     }
     if (cr !== undefined) {
-      out.temperature = soft(dead((cb - cr) / 255 * 150 * damp, 2), 30);
+      // 大提亮会把主体暖色一起放大（橙猫/肤色提完发红），偏暖的图
+      // 按提亮幅度预冷一点；本身偏冷的图不额外动
+      var warm = clamp01((cr - cb) / 2.5);
+      var cool = -70 * meanSat * Math.max(0, out.exposure) * warm * damp;
+      out.temperature = soft(dead((cb - cr) / 255 * 260 * damp, 0.8) + cool, 30);
       out.tint = soft(dead((cg - (cr + cb) / 2) / 255 * 95 * damp, 2), 24);
     }
     return out;

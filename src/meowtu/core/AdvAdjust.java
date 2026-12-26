@@ -411,28 +411,47 @@ public final class AdvAdjust {
         double shadowClip = sc / (double) total, highClip = hc / (double) total;
 
         double level = 0.55 * mean + 0.45 * p50;
-        out[0] = soft(dead(Math.log(0.46 / Math.max(0.02, level)) / Math.log(2), 0.05) * 0.95, 1.25);
-        double conRaw = span <= 0.92 ? (0.80 - span) * 70 : (0.92 - span) * 40;
+        // 封顶分方向：压曝光收紧（过曝图已裁切的高光拉不回来，压太狠中调发灰）；
+        // 极暗图放宽（1.4 封顶提不到位），level≥0.18 时与原公式一致
+        double expRaw = dead(Math.log(0.46 / Math.max(0.02, level)) / Math.log(2), 0.05) * 1.12;
+        double expLim = expRaw < 0 ? 0.85 : 1.4 + 2.6 * clamp01((0.18 - level) / 0.12);
+        out[0] = soft(expRaw, expLim);
+        // 曝光不用大改的图少加对比（正常图别被 S 曲线压暗），大提亮才补足影调
+        double conScale = 0.45 + 0.55 * Math.min(1, Math.abs(out[0]) / 0.7);
+        double conRaw = (span <= 0.92 ? (0.80 - span) * 58 : (0.92 - span) * 40) * conScale;
         out[2] = soft(dead(conRaw, 2), 38);
-        double meanSat = satCount > 0 ? satSum / satCount : 0.34;
-        double satDiff = 0.34 - meanSat;
+        // 预估影调拉开后的饱和度（对比/大提亮本身推艳），再决定加减，目标约 0.24
+        double meanSat = satCount > 0 ? satSum / satCount : 0.25;
+        double satBoost = 1 + 1.6 * Math.max(0, out[2]) / 100 * Math.min(1, Math.max(0, out[0]) / 0.5)
+                + 0.25 * Math.max(0, out[0]) / (1 + Math.max(0, out[0]));
+        double satDiff = 0.24 - meanSat * satBoost;
         if (satDiff > 0) {
-            out[6] = soft(dead(satDiff * 95, 2), 30);   // vibrance
-            out[5] = soft(dead(satDiff * 48, 1.5), 18); // saturation
+            out[6] = soft(dead(satDiff * 80, 2), 30);   // vibrance
+            out[5] = soft(dead(satDiff * 40, 1.5), 18); // saturation
         } else {
-            out[5] = soft(dead(satDiff * 55, 2), 20);
+            out[5] = soft(satDiff * 110, 20);           // saturation
+            out[6] = soft(satDiff * 75, 16);            // vibrance
         }
-        double shRaw = Math.max(0, 0.22 - p10) * 115 + shadowClip * 55;
+        // 只救真压死的暗部；黑场健康的图不提阴影（提了把黑洗成灰）
+        double shRaw = Math.max(0, 0.155 - p5) * 200 + shadowClip * 55;
         if (mean > 0.5) shRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
         out[8] = soft(dead(shRaw, 1.5), 36);            // shadows
+        // 高光压封顶 22（再狠白变灰）；还没溢出但曝光提完 p95 预计冲过 0.85
+        // 的（逆光图）也提前压
+        double proj95 = p95 * Math.pow(2, out[0]);
         if (highClip > 0.008 || mean > 0.6) {
-            out[7] = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 36);
+            out[7] = -soft(dead(highClip * 200 + Math.max(0, mean - 0.6) * 130, 1.5), 22);
+        } else if (proj95 > 0.85) {
+            out[7] = -soft(dead((proj95 - 0.85) * 110, 1.5), 22);
         } else {
-            out[7] = soft(dead(Math.max(0, 0.82 - p95) * 58, 1.5), 24);
+            out[7] = soft(dead(Math.max(0, 0.82 - p95) * 68, 1.5), 30);
         }
-        out[9] = soft(dead(Math.max(0, 0.90 - p99) * 62, 1.5), 22);   // whites
-        out[10] = soft(dead(Math.max(0, p1 - 0.05) * 150, 1.5), 26);  // blacks
-        out[11] = soft(dead(Math.max(0, 0.55 - span) * 34, 1.5), 15); // clarity
+        out[9] = soft(dead(Math.max(0, 0.90 - p99) * 58, 1.5), 26);   // whites
+        // 过曝图 p1 高是整体被抬的假象，图越亮 blacks 压得越少（与 shadows 对称）
+        double blRaw = Math.max(0, p1 - 0.05) * 90;
+        if (mean > 0.5) blRaw *= Math.max(0.15, 1 - (mean - 0.5) * 2.2);
+        out[10] = soft(dead(blRaw, 1.5), 26);                          // blacks
+        out[11] = soft(dead(Math.max(0, 0.55 - span) * 9, 1.5), 9);   // clarity
         long tr = 0, tg = 0, tb = 0, mr = 0, mg = 0, mb = 0;
         for (int i = 0; i < 256; i++) {
             tr += hr[i]; mr += (long) hr[i] * i;
@@ -446,7 +465,10 @@ public final class AdvAdjust {
             cr = mr / (double) tr; cg = mg / (double) tg; cb = mb / (double) tb; damp = 0.5;
         }
         if (cr >= 0) {
-            out[3] = soft(dead((cb - cr) / 255 * 150 * damp, 2), 30);           // temperature
+            // 大提亮放大主体暖色，偏暖的图按提亮幅度预冷；本身偏冷不动
+            double warm = clamp01((cr - cb) / 2.5);
+            double cool = -70 * meanSat * Math.max(0, out[0]) * warm * damp;
+            out[3] = soft(dead((cb - cr) / 255 * 260 * damp, 0.8) + cool, 30);  // temperature
             out[4] = soft(dead((cg - (cr + cb) / 2) / 255 * 95 * damp, 2), 24); // tint
         }
         return out;
